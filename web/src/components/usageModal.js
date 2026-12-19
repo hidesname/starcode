@@ -6,6 +6,7 @@ import { api } from '../api.js'
 import { icon, esc, el, fmtNum, fmtTps, relTime } from '../util.js'
 import { openModal } from './modal.js'
 import { modelLogoHtml, providerLogoHtml } from '../modelLogos.js'
+import { maskEmailsHtml, cleanAccountText, handleEmailBlurClick } from './authFlowModal.js'
 
 export const USAGE_ICON = `<svg class="ti" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19v-5"/><path d="M12 19V9"/><path d="M19 19V5"/></svg>`
 
@@ -90,10 +91,10 @@ export function openUsageModal() {
         <div class="usage-prov-head">
           ${providerLogoHtml({ kind: q.kind, name: q.providerName, id: q.providerId }, 'cpu', 'brand-logo')}
           <span class="usage-prov-name truncate">${esc(q.providerName)}</span>
-          ${q.account ? `<span class="usage-prov-acct truncate">${esc(q.account)}</span>` : ''}
+          ${q.account ? `<span class="usage-prov-acct">${maskEmailsHtml(cleanAccountText(q.account))}</span>` : ''}
         </div>
         ${q.error
-          ? `<div class="usage-note err">${icon('alert-triangle', 'ti-sm')}<span>${esc(q.error)}</span></div>`
+          ? `<div class="usage-note err">${icon('alert-triangle', 'ti-sm')}<span>${maskEmailsHtml(q.error)}</span></div>`
           : grouped.size === 0
             ? `<div class="usage-note">No active quota limits reported.</div>`
             : [...grouped.entries()].map(([groupName, rows]) => `
@@ -211,6 +212,7 @@ export function openUsageModal() {
   }
 
   body.addEventListener('click', (e) => {
+    if (handleEmailBlurClick(e)) return
     const r = e.target.closest('[data-range]')
     if (!r || r.dataset.range === range) return
     range = r.dataset.range

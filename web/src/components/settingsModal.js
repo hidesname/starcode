@@ -1451,7 +1451,8 @@ export function mountSettings() {
       renderBody()
       try {
         const res = await api.testProviderAccount(p.id, aid)
-        toast(res?.detail || (res?.ok ? `${p.name} connection verified` : 'Connection check failed'), res?.ok ? 'ok' : 'error')
+        const msg = res?.detail ? redactEmailsPlain(res.detail) : (res?.ok ? `${p.name} connection verified` : 'Connection check failed')
+        toast(msg, res?.ok ? 'ok' : 'error')
       } catch (err) {
         toast(`Connection test failed: ${err.message}`, 'error')
       } finally {
@@ -1498,7 +1499,7 @@ export function mountSettings() {
     try {
       const res = await api.refreshProviderAuth(p.id)
       if (res?.state === 'signed-in') {
-        toast(`Connected to ${p.name}${res.account ? ` (${res.account})` : ''}`, 'ok')
+        toast(`Connected to ${p.name}`, 'ok')
       } else {
         toast(`${p.name}: not signed in yet`, 'info')
       }

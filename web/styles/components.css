@@ -2894,7 +2894,7 @@ html.has-bg .sb-search:focus-within { background: rgb(24 24 24 / 86%); }
   box-shadow: inset 0 -1px 0 var(--hairline-color);
 }
 .usage-prov-name { font-size: 13.5px; font-weight: 500; color: var(--text-strong); }
-.usage-prov-acct { font-size: 12px; color: var(--text-muted); margin-left: auto; }
+.usage-prov-acct { font-size: 12px; color: var(--text-muted); margin-left: auto; overflow: visible; }
 
 .quota-group {
   padding: 10px 14px 12px;
@@ -3736,43 +3736,33 @@ html.has-bg .sb-search:focus-within { background: rgb(24 24 24 / 86%); }
   :root[data-theme="light"] .billing-pill.loc { color: #6d28d9; background: rgba(109, 40, 217, 0.1); }
 }
 
-/* Click-to-blur/unblur privacy email pill */
+/* Click-to-blur/unblur privacy email (pure text: no border, no box, either blurred or clear) */
 .email-blur {
   display: inline-flex;
   align-items: center;
   max-width: 100%;
-  padding: 0 6px;
-  margin: 0 1px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
   color: inherit;
   font: inherit;
-  line-height: 1.4;
+  line-height: inherit;
   cursor: pointer;
   vertical-align: baseline;
-  transition: background 140ms var(--ease), border-color 140ms var(--ease);
-}
-.email-blur:hover {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(255, 255, 255, 0.16);
+  overflow: visible;
 }
 .email-blur:focus-visible {
-  outline: 1.5px solid var(--accent);
-  outline-offset: 1px;
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
 }
 .email-blur-text {
   display: inline-block;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   filter: blur(5px);
   user-select: none;
-  transition: filter 180ms var(--ease);
-}
-.email-blur.is-revealed {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.12);
+  transition: filter 160ms var(--ease);
 }
 .email-blur.is-revealed .email-blur-text {
   filter: blur(0);
