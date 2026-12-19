@@ -1,0 +1,30 @@
+[package]
+name = "star-server"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "star-code-server"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+star-protocol.workspace = true
+star-providers.workspace = true
+star-store.workspace = true
+star-workspace.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+tracing = { workspace = true }
+tracing-subscriber.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

@@ -1,0 +1,15 @@
+[package]
+name = "star-store"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+star-protocol.workspace = true
+star-workspace.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

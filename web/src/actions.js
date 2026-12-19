@@ -1,0 +1,360 @@
+// src/actions.js — user intents shared by components (navigation, sending,
+// thread/project mutations). Components never call each other directly.
+
+import { api, socket } from './api.js'
+import {
+  state, emit, setUI, setConfirmDeleteThread, pushHistory, stepHistory, setDetail, threadById, activeSummary,
+  composerSelection, composerPermission, contextCwd, pruneHistory, saveJSON,
+} from './store.js'
+import { toast, basename } from './util.js'
+import { confirmDeleteThreadModal } from './components/confirmModal.js'
+
+let loadSeq = 0
+
+export async function navigate(route, { push = true } = {}) {
+  state.route = route
+  if (push) pushHistory(route)
+  if (state.ui.sidebarOpen) setUI({ sidebarOpen: false })
+
+  if (route.type === 'thread') {
+    const changed = state.activeThreadId !== route.id
+    state.activeThreadId = route.id
+    if (changed) {
+      state.detail = null
+      state.detailLoading = true
+    }
+    emit('route', route)
+    if (changed) emit('active')
+    const seq = ++loadSeq
+    try {
+      const detail = await api.thread(route.id)
+      if (seq !== loadSeq || state.activeThreadId !== route.id) return
+      socket.subscribeThread(route.id)
+      setDetail(detail)
+    } catch (err) {
+      if (seq !== loadSeq) return
+      state.detailLoading = false
+      toast(err.status === 404 ? 'That thread no longer exists' : `Could not open thread: ${err.message}`, 'error')
+      if (err.status === 404) {
+        pruneHistory(route.id)
+        navigate({ type: 'new', projectId: null }, { push: false })
+      } else {
+        emit('active')
+      }
+    }
+  } else if (route.type === 'hub') {
+    loadSeq++
+    state.activeThreadId = null
+    state.detail = null
+    state.detailLoading = false
+    emit('route', route)
+    emit('active')
+  } else {
+    loadSeq++
+    state.activeThreadId = null
+    state.detail = null
+    state.detailLoading = false
+    state.draft.createWorktree = false
+    emit('route', route)
+    emit('active')
+    emit('composer:focus')
+  }
+}
+
+export function goBack() {
+  const r = stepHistory(-1)
+  if (r) navigate(r, { push: false })
+}
+
+export function goForward() {
+  const r = stepHistory(1)
+  if (r) navigate(r, { push: false })
+}
+
+export function newThread(projectId = null) {
+  navigate({ type: 'new', projectId })
+}
+
+export function openThread(id) {
+  navigate({ type: 'thread', id })
+}
+
+export function openHub(hub) {
+  navigate({ type: 'hub', hub })
+}
+
+/** Navigate to a new thread for the given project and prefill the composer with text. */
+export function draftInNewThread(projectId, promptText) {
+  navigate({ type: 'new', projectId: projectId || null })
+  if (promptText) {
+    requestAnimationFrame(() => {
+      emit('composer:insert', promptText)
+      emit('composer:focus')
+    })
+  }
+}
+
+/** Send a prompt: into the active thread, or create one first from the hero. */
+export async function send(text, onCreated) {
+  const origin = state.route
+  const navigation = loadSeq
+  const body = text.trim()
+  if (!body || state.sending) return false
+  const modelSelection = composerSelection()
+  const permissionMode = composerPermission()
+  if (!modelSelection) {
+    toast('Add or enable a provider first', 'error')
+    setUI({ settings: true, settingsTab: 'providers' })
+    return false
+  }
+  state.sending = true
+  emit('sending', true)
+  try {
+    let threadId = state.route.type === 'thread' ? state.activeThreadId : null
+    if (!threadId) {
+      const title = body.replace(/\s+/g, ' ').slice(0, 64).replace(/[\uD800-\uDBFF]$/, '')
+      const detail = await api.createThread({
+        projectId: state.route.projectId || null,
+        title,
+        modelSelection,
+        permissionMode,
+        createWorktree: !!state.draft.createWorktree,
+      })
+      threadId = detail.summary.id
+      if (navigation === loadSeq && state.route === origin) {
+        state.route = { type: 'thread', id: threadId }
+        state.activeThreadId = threadId
+        pushHistory(state.route)
+        socket.subscribeThread(threadId)
+        setDetail(detail)
+        emit('route', state.route)
+        onCreated?.(threadId)
+      }
+    }
+    await api.sendMessage(threadId, { text: body, modelSelection, permissionMode })
+    return true
+  } catch (err) {
+    toast(`Send failed: ${err.message}`, 'error')
+    return false
+  } finally {
+    state.sending = false
+    emit('sending', false)
+  }
+}
+
+export async function stop() {
+  const id = state.activeThreadId
+  if (!id) return
+  try {
+    await api.stopThread(id)
+  } catch (err) {
+    toast(`Could not stop: ${err.message}`, 'error')
+  }
+}
+
+export async function setSelection(selection) {
+  if (state.route.type === 'thread' && activeSummary()) {
+    const s = activeSummary()
+    const prev = s.modelSelection
+    s.modelSelection = selection
+    emit('active:summary', s)
+    try {
+      await api.patchThread(s.id, { modelSelection: selection })
+    } catch (err) {
+      s.modelSelection = prev
+      emit('active:summary', s)
+      toast(`Could not switch model: ${err.message}`, 'error')
+    }
+  } else {
+    state.draft.selection = selection
+    emit('draft')
+  }
+}
+
+export async function setPermission(mode) {
+  if (state.route.type === 'thread' && activeSummary()) {
+    const s = activeSummary()
+    const prev = s.permissionMode
+    s.permissionMode = mode
+    emit('active:summary', s)
+    try {
+      await api.patchThread(s.id, { permissionMode: mode })
+    } catch (err) {
+      s.permissionMode = prev
+      emit('active:summary', s)
+      toast(`Could not change permissions: ${err.message}`, 'error')
+    }
+  } else {
+    state.draft.permissionMode = mode
+    emit('draft')
+  }
+}
+
+export async function renameThread(id, title) {
+  const t = threadById(id)
+  const clean = title.trim()
+  if (!t || !clean || clean === t.title) return
+  try {
+    await api.patchThread(id, { title: clean })
+  } catch (err) {
+    toast(`Rename failed: ${err.message}`, 'error')
+  }
+}
+
+export async function deleteThread(id) {
+  if (state.ui.confirmDeleteThread) {
+    const t = threadById(id)
+    const { confirmed, neverAsk } = await confirmDeleteThreadModal(t)
+    if (!confirmed) return
+    if (neverAsk) setConfirmDeleteThread(false)
+  }
+  try {
+    await api.deleteThread(id)
+    onThreadGone(id)
+  } catch (err) {
+    toast(`Delete failed: ${err.message}`, 'error')
+  }
+}
+
+export function onThreadGone(id) {
+  state.threads = state.threads.filter((t) => t.id !== id)
+  emit('threads')
+  pruneHistory(id)
+  if (state.activeThreadId === id) navigate({ type: 'new', projectId: state.route.projectId || null }, { push: false })
+}
+
+export async function settleThread(id) {
+  try {
+    await api.settleThread(id)
+  } catch (err) {
+    toast(`Could not settle: ${err.message}`, 'error')
+  }
+}
+
+export async function reopenThread(id) {
+  try {
+    await api.patchThread(id, { status: 'idle' })
+  } catch (err) {
+    toast(`Could not reopen: ${err.message}`, 'error')
+  }
+}
+
+export async function decide(approvalId, approved) {
+  try {
+    const a = await api.decide(approvalId, approved)
+    if (a && state.detail) {
+      const list = state.detail.approvals
+      const i = list.findIndex((x) => x.id === a.id)
+      if (i >= 0) list[i] = a
+      emit('approval', a)
+    }
+  } catch (err) {
+    toast(`Approval failed: ${err.message}`, 'error')
+  }
+}
+
+export async function addProject(name, path, icon = null) {
+  const p = path.trim()
+  const n = name.trim() || basename(p)
+  if (!p) throw new Error('Path is required')
+  const project = await api.createProject(n, p, icon)
+  if (project && !state.projects.some((x) => x.id === project.id)) {
+    state.projects.push(project)
+    emit('projects')
+  }
+  return project
+}
+
+export async function updateProject(id, body) {
+  const project = await api.updateProject(id, body)
+  if (project) {
+    const i = state.projects.findIndex((p) => p.id === project.id)
+    if (i >= 0) state.projects[i] = project
+    emit('projects')
+  }
+  return project
+}
+
+export function fileManagerName() {
+  return state.host?.fileManager || 'File Explorer'
+}
+
+export async function deleteProject(id) {
+  try {
+    await api.deleteProject(id)
+    state.projects = state.projects.filter((p) => p.id !== id)
+    emit('projects')
+  } catch (err) {
+    toast(`Could not remove project: ${err.message}`, 'error')
+  }
+}
+
+export async function addScript(projectId, name, command) {
+  const project = await api.addProjectScript(projectId, name.trim(), command.trim())
+  if (project) {
+    const i = state.projects.findIndex((p) => p.id === project.id)
+    if (i >= 0) state.projects[i] = project
+    emit('projects')
+  }
+  return project
+}
+
+export async function runTerminal(command, cwd = contextCwd()) {
+  const cmd = command.trim()
+  if (!cmd) return
+  if (!state.ui.terminalDrawer) setUI({ terminalDrawer: true })
+  emit('terminal:exec', { command: cmd, cwd })
+}
+
+export async function openExplorer(path = contextCwd()) {
+  try {
+    await api.openExplorer(path)
+  } catch (err) {
+    toast(`Could not open explorer: ${err.message}`, 'error')
+  }
+}
+
+let settingsSeq = 0
+let settingsChain = Promise.resolve()
+
+export function saveSettings(patch) {
+  if (!state.settings) return Promise.resolve()
+  const seq = ++settingsSeq
+  const next = { ...state.settings, ...patch }
+  const prev = state.settings
+  state.settings = next
+  emit('settings')
+
+  const task = settingsChain.then(async () => {
+    try {
+      const saved = await api.saveSettings(next)
+      // Only adopt the server copy when no newer optimistic edit has been queued.
+      if (saved && seq === settingsSeq) {
+        state.settings = saved
+        emit('settings')
+      }
+    } catch (err) {
+      if (seq === settingsSeq) {
+        state.settings = prev
+        emit('settings')
+      }
+      toast(`Could not save settings: ${err.message}`, 'error')
+    }
+  })
+  settingsChain = task.catch(() => {})
+  return task
+}
+
+export function openSettings(tab = 'providers', extra = {}) {
+  setUI({ settings: true, settingsTab: tab, ...extra })
+}
+
+export function toggleUI(key) {
+  setUI({ [key]: !state.ui[key] })
+}
+
+export function toggleCollapsed(key) {
+  const c = { ...state.ui.collapsed, [key]: !state.ui.collapsed[key] }
+  saveJSON('sc.collapsed', c)
+  setUI({ collapsed: c })
+}

@@ -1,0 +1,390 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" width="1440" height="900">
+  <defs>
+    <!-- Subtle floating shell shadow (only on primary floating shells) -->
+    <filter id="shell-shadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <g id="StarCodeLayout">
+    <!-- Pure Black Matte Canvas (#040404) -->
+    <rect id="Canvas" x="0" y="0" width="1440" height="900" fill="#040404"/>
+
+    <!-- ============================================================ -->
+    <!-- 1. FULL-HEIGHT LEFT SIDEBAR (w=252, matte #0b0b0b)           -->
+    <!-- ============================================================ -->
+    <g id="LeftSidebar">
+      <rect x="0" y="0" width="252" height="900" fill="#0b0b0b"/>
+      <!-- Quiet 1px luminance separator -->
+      <line x1="252" y1="0" x2="252" y2="900" stroke="#ffffff" stroke-opacity="0.045" stroke-width="1"/>
+
+      <!-- Sidebar Top Brand + History Navigation -->
+      <g id="SidebarHeader">
+        <!-- Official Starsides Emblem scaled to 22x22 -->
+        <g transform="translate(16, 13) scale(0.51)">
+          <path d="M33.1581 36.2886C33.1851 36.2669 33.212 36.2453 33.2388 36.2235C33.2997 36.1739 33.3601 36.1239 33.4201 36.0738C40.942 29.7729 41.8165 18.0242 35.4197 10.1659C34.7197 9.30587 33.9605 8.52339 33.1536 7.81983C32.8366 7.54353 32.381 7.85792 32.4879 8.26276C33.4981 12.0852 33.5776 17.0483 32.5414 22.3115C32.5114 22.4671 32.4803 22.623 32.4482 22.7791L31.5835 26.2185C31.2953 27.1826 30.976 28.1171 30.6291 29.0174C29.077 33.0971 26.9961 36.4886 24.7249 38.8042C22.1129 41.2615 18.6687 43.0364 15.1115 42.2233C11.2011 41.3294 8.00982 39.0189 4.82866 35.1108C-2.66875 25.9003 -1.28255 12.3474 7.92473 4.83945C17.1321 -2.66853 30.6739 -1.28834 38.1713 7.92218C45.6687 17.1327 44.2826 30.6856 35.0752 38.1936C31.8751 40.803 27.9018 42.6482 25.8624 42.9342C23.823 43.2201 24.8 42.521 25.1569 41.8752C25.5137 41.2295 25.9954 40.3577 26.263 39.8733C26.353 39.7105 26.6047 39.5848 26.7104 39.5376C26.742 39.5235 26.7743 39.5143 26.8081 39.5075C28.2219 39.2224 30.886 38.112 33.1305 36.3108C33.1397 36.3034 33.1489 36.296 33.1581 36.2886ZM17.8787 4.30139C18.1704 4.00567 17.9181 3.48154 17.5083 3.56229C14.8388 4.08846 12.2665 5.2348 10.0084 7.0268C9.94725 7.07557 9.88605 7.12454 9.8252 7.17416C9.78926 7.20347 9.75367 7.23324 9.71791 7.26277C2.12851 13.5509 1.16262 24.9831 7.58023 32.8671L9.67875 35.0649C9.67875 35.0649 9.91874 35.2684 10.1707 35.1036C10.4226 34.9388 10.3454 34.6139 10.3454 34.6139C9.19429 30.5935 9.0923 25.3357 10.271 19.8058L10.9162 17.2053C12.4611 11.7598 15.0004 7.21784 17.8787 4.30139ZM27.8553 27.9054C28.1169 27.219 28.3636 26.5086 28.5928 25.7759L29.6469 21.6023C30.4667 17.173 30.417 12.894 29.6587 9.73977C28.9709 6.87897 27.8647 5.23215 26.7797 4.42118C26.1256 3.93231 25.2709 3.8028 24.5082 4.03611C23.4049 4.37367 22.0206 5.25398 20.4563 7.04569C18.3071 9.5075 16.2967 13.216 14.9476 17.7265L14.0263 21.4673C13.144 25.9974 13.1726 30.177 13.8785 33.3819C14.5042 36.2221 15.5145 37.7954 16.465 38.5589C17.0527 39.031 17.8366 39.1544 18.5568 38.9973C19.8215 38.7212 21.4062 37.8461 23.1057 35.9765C24.8858 34.0181 26.5626 31.2519 27.8553 27.9054Z" fill="#f2f2f2"/>
+          <path d="M21.6298 27.0698C21.1243 27.8908 19.8669 27.6182 19.7471 26.6616L19.3844 23.7656C19.3474 23.4703 19.1833 23.2058 18.935 23.0414L16.465 21.4064C15.689 20.8926 15.9491 19.6936 16.8684 19.5474L19.794 19.0821C20.0881 19.0353 20.3471 18.8626 20.5032 18.6091L22.0334 16.1234C22.5389 15.3024 23.7963 15.575 23.9161 16.5316L24.2788 19.4276C24.3158 19.723 24.4799 19.9875 24.7282 20.1518L27.1982 21.7869C27.9742 22.3006 27.7141 23.4996 26.7949 23.6458L23.8692 24.1111C23.5751 24.1579 23.3161 24.3307 23.1601 24.5842L21.6298 27.0698Z" fill="#f2f2f2"/>
+        </g>
+        <text x="46" y="29" fill="#f2f2f2" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="14" font-weight="500">Star Code</text>
+
+        <!-- Flush History Split Capsule (< | >) per Starsides spec -->
+        <rect x="184" y="12" width="54" height="24" rx="12" fill="#161616"/>
+        <line x1="211" y1="16" x2="211" y2="32" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
+        <!-- Tabler chevron-left -->
+        <g transform="translate(191, 17.5) scale(0.54)">
+          <path d="M15 6l-6 6l6 6" fill="none" stroke="#9a9a9a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </g>
+        <!-- Tabler chevron-right -->
+        <g transform="translate(218, 17.5) scale(0.54)">
+          <path d="M9.707 5.293l6 6a1 1 0 0 1 0 1.414l-6 6a1 1 0 1 1 -1.414 -1.414l5.293 -5.293l-5.293 -5.293a1 1 0 0 1 1.414 -1.414" fill="#6e6e6e"/>
+        </g>
+      </g>
+
+      <!-- Search Row + Folder / New Thread Icons -->
+      <g id="SidebarSearch">
+        <rect x="12" y="54" width="166" height="32" rx="12" fill="#141414"/>
+        <!-- Tabler search -->
+        <g transform="translate(22, 63) scale(0.58)">
+          <path d="M14 3.072a8 8 0 0 1 2.32 11.834l5.387 5.387a1 1 0 0 1 -1.414 1.414l-5.388 -5.387a8 8 0 1 1 -.905 -13.249" fill="#6e6e6e"/>
+        </g>
+        <text x="42" y="74.5" fill="#6e6e6e" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400">Search</text>
+
+        <!-- Add Project Button -->
+        <rect x="184" y="54" width="26" height="32" rx="10" fill="transparent"/>
+        <g transform="translate(190, 62.5) scale(0.625)">
+          <path d="M9 3a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-6a2 2 0 0 1 2 -2zm0 12a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-2a2 2 0 0 1 2 -2zm10 -4a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-6a2 2 0 0 1 2 -2zm0 -8a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-2a2 2 0 0 1 2 -2z" fill="#787878"/>
+        </g>
+
+        <!-- New Thread Button -->
+        <rect x="214" y="54" width="26" height="32" rx="10" fill="transparent"/>
+        <g transform="translate(220, 62.5) scale(0.625)">
+          <path d="M16 19a1 1 0 0 1 0 -2a1 1 0 0 0 1 -1c0 -1.333 2 -1.333 2 0a1 1 0 0 0 1 1c1.333 0 1.333 2 0 2a1 1 0 0 0 -1 1c0 1.333 -2 1.333 -2 0a1 1 0 0 0 -1 -1" fill="#9e9e9e"/>
+          <path d="M3 11a5 5 0 0 0 5 -5c0 -1.333 2 -1.333 2 0a5 5 0 0 0 5 5c1.333 0 1.333 2 0 2a5 5 0 0 0 -5 5a1 1 0 0 1 -2 0a5 5 0 0 0 -5 -5c-1.333 0 -1.333 -2 0 -2" fill="#9e9e9e"/>
+          <path d="M16 7a1 1 0 0 1 0 -2a1 1 0 0 0 1 -1c0 -1.333 2 -1.333 2 0a1 1 0 0 0 1 1c1.333 0 1.333 2 0 2a1 1 0 0 0 -1 1c0 1.333 -2 1.333 -2 0a1 1 0 0 0 -1 -1" fill="#9e9e9e"/>
+        </g>
+      </g>
+
+      <!-- Project List & Threads -->
+      <g id="SidebarProjects">
+        <!-- Project 1: starsides-dash (subtle hover pill, real mini starsides emblem) -->
+        <rect x="10" y="98" width="232" height="34" rx="12" fill="#151515"/>
+        <rect x="18" y="106" width="18" height="18" rx="6" fill="#1f1f1f"/>
+        <g transform="translate(20.5, 108.5) scale(0.30)">
+          <path d="M33.1581 36.2886C33.1851 36.2669 33.212 36.2453 33.2388 36.2235C33.2997 36.1739 33.3601 36.1239 33.4201 36.0738C40.942 29.7729 41.8165 18.0242 35.4197 10.1659C34.7197 9.30587 33.9605 8.52339 33.1536 7.81983C32.8366 7.54353 32.381 7.85792 32.4879 8.26276C33.4981 12.0852 33.5776 17.0483 32.5414 22.3115C32.5114 22.4671 32.4803 22.623 32.4482 22.7791L31.5835 26.2185C31.2953 27.1826 30.976 28.1171 30.6291 29.0174C29.077 33.0971 26.9961 36.4886 24.7249 38.8042C22.1129 41.2615 18.6687 43.0364 15.1115 42.2233C11.2011 41.3294 8.00982 39.0189 4.82866 35.1108C-2.66875 25.9003 -1.28255 12.3474 7.92473 4.83945C17.1321 -2.66853 30.6739 -1.28834 38.1713 7.92218C45.6687 17.1327 44.2826 30.6856 35.0752 38.1936C31.8751 40.803 27.9018 42.6482 25.8624 42.9342C23.823 43.2201 24.8 42.521 25.1569 41.8752C25.5137 41.2295 25.9954 40.3577 26.263 39.8733C26.353 39.7105 26.6047 39.5848 26.7104 39.5376C26.742 39.5235 26.7743 39.5143 26.8081 39.5075C28.2219 39.2224 30.886 38.112 33.1305 36.3108C33.1397 36.3034 33.1489 36.296 33.1581 36.2886Z" fill="#d4d4d4"/>
+          <path d="M21.6298 27.0698C21.1243 27.8908 19.8669 27.6182 19.7471 26.6616L19.3844 23.7656C19.3474 23.4703 19.1833 23.2058 18.935 23.0414L16.465 21.4064C15.689 20.8926 15.9491 19.6936 16.8684 19.5474L19.794 19.0821C20.0881 19.0353 20.3471 18.8626 20.5032 18.6091L22.0334 16.1234C22.5389 15.3024 23.7963 15.575 23.9161 16.5316L24.2788 19.4276C24.3158 19.723 24.4799 19.9875 24.7282 20.1518L27.1982 21.7869C27.9742 22.3006 27.7141 23.4996 26.7949 23.6458L23.8692 24.1111C23.5751 24.1579 23.3161 24.3307 23.1601 24.5842L21.6298 27.0698Z" fill="#d4d4d4"/>
+        </g>
+        <text x="44" y="119.5" fill="#f2f2f2" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400">starsides-dash</text>
+        <!-- + icon -->
+        <g transform="translate(204, 108.5) scale(0.54) rotate(45 12 12)">
+          <path d="M6.707 5.293l5.293 5.292l5.293 -5.292a1 1 0 0 1 1.414 1.414l-5.292 5.293l5.292 5.293a1 1 0 0 1 -1.414 1.414l-5.293 -5.292l-5.293 5.292a1 1 0 1 1 -1.414 -1.414l5.292 -5.293l-5.292 -5.293a1 1 0 0 1 1.414 -1.414" fill="#9a9a9a"/>
+        </g>
+        <!-- chevron down -->
+        <g transform="translate(222, 108.5) scale(0.54) rotate(90 12 12)">
+          <path d="M9.707 5.293l6 6a1 1 0 0 1 0 1.414l-6 6a1 1 0 1 1 -1.414 -1.414l5.293 -5.293l-5.293 -5.293a1 1 0 0 1 1.414 -1.414" fill="#6e6e6e"/>
+        </g>
+
+        <!-- Thread under starsides-dash -->
+        <text x="26" y="154" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400">Connect FigCraft MCP...</text>
+        <text x="234" y="154" text-anchor="end" fill="#6b6b6b" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="400">12h</text>
+
+        <!-- Project 2: Star Code (clean monochrome matte tile) -->
+        <rect x="18" y="179" width="18" height="18" rx="6" fill="#1d1d1d"/>
+        <text x="27" y="191" text-anchor="middle" fill="#d4d4d4" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="8.5" font-weight="500">SC</text>
+        <text x="44" y="192.5" fill="#f2f2f2" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400">Star Code</text>
+        <g transform="translate(222, 181.5) scale(0.54) rotate(90 12 12)">
+          <path d="M9.707 5.293l6 6a1 1 0 0 1 0 1.414l-6 6a1 1 0 1 1 -1.414 -1.414l5.293 -5.293l-5.293 -5.293a1 1 0 0 1 1.414 -1.414" fill="#6e6e6e"/>
+        </g>
+
+        <!-- Active Thread under Star Code (#1d1d1d matte highlight, Tabler message icon, ZERO blue dots) -->
+        <rect x="10" y="206" width="232" height="34" rx="12" fill="#1d1d1d"/>
+        <g transform="translate(21, 216.5) scale(0.54)">
+          <path d="M5.821 4.91c3.899 -2.765 9.468 -2.539 13.073 .535c3.667 3.129 4.168 8.238 1.152 11.898c-2.841 3.447 -7.965 4.583 -12.231 2.805l-.233 -.101l-4.374 .931l-.04 .006l-.035 .007h-.018l-.022 .005h-.038l-.033 .004l-.021 -.001l-.023 .001l-.033 -.003h-.035l-.022 -.004l-.022 -.002l-.035 -.007l-.034 -.005l-.016 -.004l-.024 -.005l-.049 -.016l-.024 -.005l-.011 -.005l-.022 -.007l-.045 -.02l-.03 -.012l-.011 -.006l-.014 -.006l-.031 -.018l-.045 -.024l-.016 -.011l-.037 -.026l-.04 -.027l-.002 -.004l-.013 -.009l-.043 -.04l-.025 -.02l-.006 -.007l-.056 -.062l-.013 -.014l-.011 -.014l-.039 -.056l-.014 -.019l-.005 -.01l-.042 -.073l-.007 -.012l-.004 -.008l-.007 -.012l-.014 -.038l-.02 -.042l-.004 -.016l-.004 -.01l-.017 -.061l-.007 -.018l-.002 -.015l-.005 -.019l-.005 -.033l-.008 -.042l-.002 -.031l-.003 -.01v-.016l-.004 -.054l.001 -.036l.001 -.023l.002 -.053l.004 -.025v-.019l.008 -.035l.005 -.034l.005 -.02l.004 -.02l.018 -.06l.003 -.013l1.15 -3.45l-.022 -.037c-2.21 -3.747 -1.209 -8.391 2.413 -11.119z" fill="#d4d4d4"/>
+        </g>
+        <text x="41" y="227.5" fill="#f2f2f2" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400">I want to create ...</text>
+        <text x="234" y="227.5" text-anchor="end" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="400">9m</text>
+
+        <!-- Group 3: No project -->
+        <g transform="translate(20, 261) scale(0.58)">
+          <path d="M9 3a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-6a2 2 0 0 1 2 -2zm0 12a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-2a2 2 0 0 1 2 -2zm10 -4a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-6a2 2 0 0 1 2 -2zm0 -8a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-2a2 2 0 0 1 2 -2z" fill="#5e5e5e"/>
+        </g>
+        <text x="44" y="272.5" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400">No project</text>
+        <g transform="translate(222, 261.5) scale(0.54) rotate(90 12 12)">
+          <path d="M9.707 5.293l6 6a1 1 0 0 1 0 1.414l-6 6a1 1 0 1 1 -1.414 -1.414l5.293 -5.293l-5.293 -5.293a1 1 0 0 1 1.414 -1.414" fill="#6e6e6e"/>
+        </g>
+
+        <text x="26" y="304" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400">Can u check why i g...</text>
+        <text x="234" y="304" text-anchor="end" fill="#6b6b6b" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="400">1d</text>
+
+        <text x="26" y="338" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400">Hello.</text>
+        <text x="234" y="338" text-anchor="end" fill="#6b6b6b" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="400">1d</text>
+
+        <text x="26" y="372" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400">SSH Access to ai Host</text>
+        <text x="234" y="372" text-anchor="end" fill="#6b6b6b" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="400">2d</text>
+
+        <text x="26" y="406" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400">Thread Title Greetin...</text>
+        <text x="234" y="406" text-anchor="end" fill="#6b6b6b" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="400">3d</text>
+
+        <text x="26" y="440" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400">Presentació sense t...</text>
+        <text x="234" y="440" text-anchor="end" fill="#6b6b6b" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="400">3d</text>
+
+        <!-- Project 4: TryflamaV2 (clean monochrome matte tile) -->
+        <rect x="18" y="467" width="18" height="18" rx="6" fill="#1d1d1d"/>
+        <text x="27" y="479" text-anchor="middle" fill="#a8a8a8" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="8.5" font-weight="500">T2</text>
+        <text x="44" y="480.5" fill="#f2f2f2" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400">TryflamaV2</text>
+        <g transform="translate(222, 469.5) scale(0.54) rotate(90 12 12)">
+          <path d="M9.707 5.293l6 6a1 1 0 0 1 0 1.414l-6 6a1 1 0 1 1 -1.414 -1.414l5.293 -5.293l-5.293 -5.293a1 1 0 0 1 1.414 -1.414" fill="#6e6e6e"/>
+        </g>
+
+        <text x="26" y="512" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400">You are taking over ...</text>
+        <text x="234" y="512" text-anchor="end" fill="#6b6b6b" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="400">4d</text>
+      </g>
+
+      <!-- Sidebar Bottom Settled + Utility Footer -->
+      <g id="SidebarFooter">
+        <text x="18" y="836" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13" font-weight="400">Settled</text>
+        <text x="216" y="836" text-anchor="end" fill="#6e6e6e" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="400">1</text>
+        <g transform="translate(222, 825) scale(0.54)">
+          <path d="M9.707 5.293l6 6a1 1 0 0 1 0 1.414l-6 6a1 1 0 1 1 -1.414 -1.414l5.293 -5.293l-5.293 -5.293a1 1 0 0 1 1.414 -1.414" fill="#6e6e6e"/>
+        </g>
+
+        <!-- Quiet hairline -->
+        <line x1="12" y1="852" x2="240" y2="852" stroke="#ffffff" stroke-opacity="0.05" stroke-width="1"/>
+
+        <!-- Bottom Tabler Filled Utility Icons -->
+        <!-- Settings -->
+        <g transform="translate(18, 868) scale(0.65)">
+          <path d="M14.647 4.081a.724 .724 0 0 0 1.08 .448c2.439 -1.485 5.23 1.305 3.745 3.744a.724 .724 0 0 0 .447 1.08c2.775 .673 2.775 4.62 0 5.294a.724 .724 0 0 0 -.448 1.08c1.485 2.439 -1.305 5.23 -3.744 3.745a.724 .724 0 0 0 -1.08 .447c-.673 2.775 -4.62 2.775 -5.294 0a.724 .724 0 0 0 -1.08 -.448c-2.439 1.485 -5.23 -1.305 -3.745 -3.744a.724 .724 0 0 0 -.447 -1.08c-2.775 -.673 -2.775 -4.62 0 -5.294a.724 .724 0 0 0 .448 -1.08c-1.485 -2.439 1.305 -5.23 3.744 -3.745a.722 .722 0 0 0 1.08 -.447c.673 -2.775 4.62 -2.775 5.294 0zm-2.647 4.919a3 3 0 1 0 0 6a3 3 0 0 0 0 -6" fill="#787878"/>
+        </g>
+        <!-- Providers / CPU -->
+        <g transform="translate(50, 868) scale(0.65)">
+          <path d="M4 11a1 1 0 0 1 .117 1.993l-.117 .007h-1a1 1 0 0 1 -.117 -1.993l.117 -.007h1z" fill="#787878"/>
+          <path d="M12 2a1 1 0 0 1 .993 .883l.007 .117v1a1 1 0 0 1 -1.993 .117l-.007 -.117v-1a1 1 0 0 1 1 -1z" fill="#787878"/>
+          <path d="M21 11a1 1 0 0 1 .117 1.993l-.117 .007h-1a1 1 0 0 1 -.117 -1.993l.117 -.007h1z" fill="#787878"/>
+          <path d="M14 18a1 1 0 0 1 1 1a3 3 0 0 1 -6 0a1 1 0 0 1 .883 -.993l.117 -.007h4z" fill="#787878"/>
+          <path d="M12 6a6 6 0 0 1 3.6 10.8a1 1 0 0 1 -.471 .192l-.129 .008h-6a1 1 0 0 1 -.6 -.2a6 6 0 0 1 3.6 -10.8z" fill="#787878"/>
+        </g>
+        <!-- Clock / Schedules -->
+        <g transform="translate(82, 868) scale(0.65)">
+          <path d="M17 3.34a10 10 0 1 1 -14.995 8.984l-.005 -.324l.005 -.324a10 10 0 0 1 14.995 -8.336zm-5 2.66a1 1 0 0 0 -.993 .883l-.007 .117v5l.009 .131a1 1 0 0 0 .197 .477l.087 .1l3 3l.094 .082a1 1 0 0 0 1.226 0l.094 -.083l.083 -.094a1 1 0 0 0 0 -1.226l-.083 -.094l-2.707 -2.708v-4.585l-.007 -.117a1 1 0 0 0 -.993 -.883z" fill="#787878"/>
+        </g>
+        <!-- Usage / Chart -->
+        <g transform="translate(114, 868) scale(0.65)">
+          <path d="M21 3a1 1 0 0 1 0 2v9a3 3 0 0 1 -3 3h-5v2h2a1 1 0 0 1 0 2h-6a1 1 0 0 1 0 -2h2v-2h-5a3 3 0 0 1 -3 -3v-9a1 1 0 1 1 0 -2zm-4.293 4.293a1 1 0 0 0 -1.414 0l-2.293 2.292l-1.293 -1.292a1 1 0 0 0 -1.414 0l-3 3a1 1 0 0 0 0 1.414l.094 .083a1 1 0 0 0 1.32 -.083l2.293 -2.292l1.293 1.292a1 1 0 0 0 1.414 0l3 -3a1 1 0 0 0 0 -1.414" fill="#787878"/>
+        </g>
+
+        <!-- Update indicator on bottom-right of sidebar -->
+        <circle cx="228" cy="876" r="9" fill="#1a1a1a"/>
+        <g transform="translate(222, 870) scale(0.5)">
+          <path d="M12 5l0 14" fill="none" stroke="#9a9a9a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M18 11l-6 -6" fill="none" stroke="#9a9a9a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M6 11l6 -6" fill="none" stroke="#9a9a9a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </g>
+      </g>
+    </g>
+
+    <!-- ============================================================ -->
+    <!-- 2. MAIN TOP BAR (Breadcrumb Left · Panel/Window Controls Right) -->
+    <!-- ============================================================ -->
+    <g id="MainTopHeader">
+      <!-- Breadcrumb -->
+      <rect x="272" y="17" width="14" height="14" rx="4" fill="#181818"/>
+      <text x="294" y="29" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400">No project</text>
+      <text x="366" y="29" fill="#4e4e4e" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400">/</text>
+      <text x="380" y="29" fill="#f2f2f2" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400">New thread</text>
+
+      <!-- Right Panel Toggle Icons + Window Controls -->
+      <!-- Details Toggle (ACTIVE) -->
+      <rect x="1220" y="10" width="28" height="28" rx="9" fill="#1c1c1c"/>
+      <g transform="translate(1227, 17) scale(0.58)">
+        <path d="M12 2l.117 .007a1 1 0 0 1 .876 .876l.007 .117v4l.005 .15a2 2 0 0 0 1.838 1.844l.157 .006h4l.117 .007a1 1 0 0 1 .876 .876l.007 .117v9a3 3 0 0 1 -2.824 2.995l-.176 .005h-10a3 3 0 0 1 -2.995 -2.824l-.005 -.176v-14a3 3 0 0 1 2.824 -2.995l.176 -.005zm3 14h-6a1 1 0 0 0 0 2h6a1 1 0 0 0 0 -2m0 -4h-6a1 1 0 0 0 0 2h6a1 1 0 0 0 0 -2m-5 -4h-1a1 1 0 1 0 0 2h1a1 1 0 0 0 0 -2" fill="#e0e0e0"/>
+        <path d="M19 7h-4l-.001 -4.001z" fill="#e0e0e0"/>
+      </g>
+
+      <!-- Terminal Toggle -->
+      <g transform="translate(1261, 17) scale(0.58)">
+        <path d="M20 5a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-16a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3zm-14 8a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1m12 0a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1m-7.998 0a1 1 0 0 0 -.004 2l4 .01a1 1 0 0 0 .005 -2zm-4.002 -4a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1m4 0a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1m4 0a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1m4 0a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1" fill="#787878"/>
+      </g>
+
+      <!-- Layout Toggle -->
+      <g transform="translate(1293, 17) scale(0.58)">
+        <path d="M9 3a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-6a2 2 0 0 1 2 -2zm0 12a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-2a2 2 0 0 1 2 -2zm10 -4a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-6a2 2 0 0 1 2 -2zm0 -8a2 2 0 0 1 2 2v2a2 2 0 0 1 -2 2h-4a2 2 0 0 1 -2 -2v-2a2 2 0 0 1 2 -2z" fill="#787878"/>
+      </g>
+
+      <!-- Minimal Window Controls -->
+      <line x1="1340" y1="24" x2="1350" y2="24" stroke="#6e6e6e" stroke-width="1.3" stroke-linecap="round"/>
+      <rect x="1374" y="19.5" width="9" height="9" rx="2" fill="none" stroke="#6e6e6e" stroke-width="1.3"/>
+      <g transform="translate(1406, 17.5) scale(0.54)">
+        <path d="M6.707 5.293l5.293 5.292l5.293 -5.292a1 1 0 0 1 1.414 1.414l-5.292 5.293l5.292 5.293a1 1 0 0 1 -1.414 1.414l-5.293 -5.292l-5.293 5.292a1 1 0 1 1 -1.414 -1.414l5.292 -5.293l-5.292 -5.293a1 1 0 0 1 1.414 -1.414" fill="#6e6e6e"/>
+      </g>
+    </g>
+
+    <!-- ============================================================ -->
+    <!-- 3. CENTERED OPEN CANVAS & SCULPTED COMPOSER (x center ~824)  -->
+    <!-- ============================================================ -->
+    <g id="CenterNewThreadStage">
+      <!-- Primary Heading (500 Medium per Starsides weight restraint) -->
+      <text x="824" y="346" text-anchor="middle" fill="#f2f2f2" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="29" font-weight="500" letter-spacing="-0.4">What should we work on?</text>
+      <!-- Quiet Subtitle -->
+      <text x="824" y="376" text-anchor="middle" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="13.5" font-weight="400">No project</text>
+
+      <!-- Floating Sculpted Starsides Composer (w=604, h=110, r=28, #1a1a1a, soft top lip, ZERO border) -->
+      <g id="HeroComposer" filter="url(#shell-shadow)">
+        <rect x="522" y="400" width="604" height="110" rx="28" fill="#1a1a1a"/>
+        <!-- Strict top-edge inner highlight (primary floating shell ONLY) -->
+        <line x1="550" y1="400.5" x2="1098" y2="400.5" stroke="#a3a3a3" stroke-opacity="0.18" stroke-width="1"/>
+
+        <!-- Prompt Placeholder -->
+        <text x="546" y="434" fill="#6e6e6e" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="14.5" font-weight="400">Ask anything. @ files, $ skills, / commands</text>
+
+        <!-- Bottom Bar inside Composer -->
+        <!-- + Quick Actions Circle -->
+        <circle cx="552" cy="480" r="14" fill="#232323"/>
+        <g transform="translate(545.5, 473.5) scale(0.54) rotate(45 12 12)">
+          <path d="M6.707 5.293l5.293 5.292l5.293 -5.292a1 1 0 0 1 1.414 1.414l-5.292 5.293l5.292 5.293a1 1 0 0 1 -1.414 1.414l-5.293 -5.292l-5.293 5.292a1 1 0 1 1 -1.414 -1.414l5.292 -5.293l-5.292 -5.293a1 1 0 0 1 1.414 -1.414" fill="#d4d4d4"/>
+        </g>
+
+        <!-- Model | Effort Flush Split Capsule (clean Tabler sparkles + quiet divider + Effort + chevron; zero blue dots, zero overlapping badges) -->
+        <g id="ModelEffortCapsule">
+          <rect x="846" y="465" width="184" height="30" rx="15" fill="#222222"/>
+          <!-- Left Half: Clean Tabler Filled Sparkles + Model Name -->
+          <g transform="translate(858, 472.5) scale(0.625)">
+            <path d="M16 19a1 1 0 0 1 0 -2a1 1 0 0 0 1 -1c0 -1.333 2 -1.333 2 0a1 1 0 0 0 1 1c1.333 0 1.333 2 0 2a1 1 0 0 0 -1 1c0 1.333 -2 1.333 -2 0a1 1 0 0 0 -1 -1" fill="#e0e0e0"/>
+            <path d="M3 11a5 5 0 0 0 5 -5c0 -1.333 2 -1.333 2 0a5 5 0 0 0 5 5c1.333 0 1.333 2 0 2a5 5 0 0 0 -5 5a1 1 0 0 1 -2 0a5 5 0 0 0 -5 -5c-1.333 0 -1.333 -2 0 -2" fill="#e0e0e0"/>
+            <path d="M16 7a1 1 0 0 1 0 -2a1 1 0 0 0 1 -1c0 -1.333 2 -1.333 2 0a1 1 0 0 0 1 1c1.333 0 1.333 2 0 2a1 1 0 0 0 -1 1c0 1.333 -2 1.333 -2 0a1 1 0 0 0 -1 -1" fill="#e0e0e0"/>
+          </g>
+          <text x="880" y="484.5" fill="#f2f2f2" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="400">4 Neon</text>
+
+          <!-- Quiet Vertical Split Divider (Flush Split Capsule) -->
+          <line x1="948" y1="471" x2="948" y2="489" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+
+          <!-- Right Half: Effort Cycler + Chevron -->
+          <text x="962" y="484.5" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="400">Extra</text>
+          <g transform="translate(1004, 474) scale(0.5) rotate(90 12 12)">
+            <path d="M9.707 5.293l6 6a1 1 0 0 1 0 1.414l-6 6a1 1 0 1 1 -1.414 -1.414l5.293 -5.293l-5.293 -5.293a1 1 0 0 1 1.414 -1.414" fill="#787878"/>
+          </g>
+        </g>
+
+        <!-- Voice Input Circle -->
+        <circle cx="1052" cy="480" r="14" fill="#222222"/>
+        <g transform="translate(1045, 473) scale(0.58)">
+          <path d="M21 18a3 3 0 0 1 -2.824 2.995l-.176 .005h-1a3 3 0 0 1 -2.995 -2.824l-.005 -.176v-3a3 3 0 0 1 2.824 -2.995l.176 -.005h1c.351 0 .688 .06 1 .171v-.171a7 7 0 0 0 -13.996 -.24l-.004 .24v.17c.25 -.088 .516 -.144 .791 -.163l.209 -.007h1a3 3 0 0 1 2.995 2.824l.005 .176v3a3 3 0 0 1 -2.824 2.995l-.176 .005h-1a3 3 0 0 1 -2.995 -2.824l-.005 -.176v-6a9 9 0 0 1 17.996 -.265l.004 .265v6z" fill="#9a9a9a"/>
+        </g>
+
+        <!-- Signature 33x33 Circular Brand-Blue (#004dff) Send Orb -->
+        <circle cx="1096" cy="480" r="16.5" fill="#004dff"/>
+        <g transform="translate(1087.5, 471.5) scale(0.71)">
+          <path d="M12 5l0 14" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M18 11l-6 -6" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M6 11l6 -6" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </g>
+      </g>
+
+      <!-- Quiet Host & Permission Row Below Composer -->
+      <g id="ComposerFooterContext">
+        <g transform="translate(534, 524) scale(0.54)">
+          <path d="M20 5a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-16a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3zm-14 8a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1m12 0a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1m-7.998 0a1 1 0 0 0 -.004 2l4 .01a1 1 0 0 0 .005 -2zm-4.002 -4a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1m4 0a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1m4 0a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1m4 0a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1" fill="#6e6e6e"/>
+        </g>
+        <text x="553" y="534.5" fill="#6e6e6e" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="400">DESKTOP-ODCH2OA</text>
+
+        <g transform="translate(1038, 524) scale(0.54)">
+          <path d="M11.998 2l.118 .007l.059 .008l.061 .013l.111 .034a.993 .993 0 0 1 .217 .112l.104 .082l.255 .218a11 11 0 0 0 7.189 2.537l.342 -.01a1 1 0 0 1 1.005 .717a13 13 0 0 1 -9.208 16.25a1 1 0 0 1 -.502 0a13 13 0 0 1 -9.209 -16.25a1 1 0 0 1 1.005 -.717a11 11 0 0 0 7.531 -2.527l.263 -.225l.096 -.075a.993 .993 0 0 1 .217 -.112l.112 -.034a.97 .97 0 0 1 .119 -.021l.115 -.007zm.002 7a2 2 0 0 0 -1.995 1.85l-.005 .15l.005 .15a2 2 0 0 0 .995 1.581v1.769l.007 .117a1 1 0 0 0 1.993 -.117l.001 -1.768a2 2 0 0 0 -1.001 -3.732z" fill="#6e6e6e"/>
+        </g>
+        <text x="1114" y="534.5" text-anchor="end" fill="#6e6e6e" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="400">Full access</text>
+      </g>
+    </g>
+
+    <!-- ============================================================ -->
+    <!-- 4. TOP-RIGHT FLOATING DETAILS CARD (w=256, r=20, matte #141414) -->
+    <!-- ============================================================ -->
+    <g id="TopRightInfoCard" filter="url(#shell-shadow)">
+      <rect x="1164" y="56" width="256" height="302" rx="20" fill="#141414"/>
+      <!-- Strict top-edge inner highlight (primary floating shell) -->
+      <line x1="1184" y1="56.5" x2="1400" y2="56.5" stroke="#a3a3a3" stroke-opacity="0.18" stroke-width="1"/>
+
+      <!-- Row 1: Machine / Host -->
+      <g id="InfoHostRow">
+        <g transform="translate(1180, 74) scale(0.58)">
+          <path d="M20 5a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-16a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3zm-14 8a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1m12 0a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1m-7.998 0a1 1 0 0 0 -.004 2l4 .01a1 1 0 0 0 .005 -2zm-4.002 -4a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1m4 0a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1m4 0a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1m4 0a1 1 0 0 0 -1 1v.01a1 1 0 0 0 2 0v-.01a1 1 0 0 0 -1 -1" fill="#9a9a9a"/>
+        </g>
+        <text x="1202" y="85" fill="#f2f2f2" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="400">DESKTOP-ODCH2OA</text>
+        <g transform="translate(1394, 74) scale(0.54) rotate(90 12 12)">
+          <path d="M9.707 5.293l6 6a1 1 0 0 1 0 1.414l-6 6a1 1 0 1 1 -1.414 -1.414l5.293 -5.293l-5.293 -5.293a1 1 0 0 1 1.414 -1.414" fill="#6e6e6e"/>
+        </g>
+      </g>
+
+      <!-- Row 2: Open in File Explorer -->
+      <g id="InfoExplorerRow">
+        <g transform="translate(1180, 104) scale(0.58)">
+          <path d="M12 2l.117 .007a1 1 0 0 1 .876 .876l.007 .117v4l.005 .15a2 2 0 0 0 1.838 1.844l.157 .006h4l.117 .007a1 1 0 0 1 .876 .876l.007 .117v9a3 3 0 0 1 -2.824 2.995l-.176 .005h-10a3 3 0 0 1 -2.995 -2.824l-.005 -.176v-14a3 3 0 0 1 2.824 -2.995l.176 -.005zm3 14h-6a1 1 0 0 0 0 2h6a1 1 0 0 0 0 -2m0 -4h-6a1 1 0 0 0 0 2h6a1 1 0 0 0 0 -2m-5 -4h-1a1 1 0 1 0 0 2h1a1 1 0 0 0 0 -2" fill="#e0e0e0"/>
+          <path d="M19 7h-4l-.001 -4.001z" fill="#e0e0e0"/>
+        </g>
+        <text x="1202" y="115" fill="#e0e0e0" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="400">Open in File Explorer</text>
+        <g transform="translate(1394, 104) scale(0.54) rotate(90 12 12)">
+          <path d="M9.707 5.293l6 6a1 1 0 0 1 0 1.414l-6 6a1 1 0 1 1 -1.414 -1.414l5.293 -5.293l-5.293 -5.293a1 1 0 0 1 1.414 -1.414" fill="#6e6e6e"/>
+        </g>
+      </g>
+
+      <!-- Row 3: Add project script -->
+      <g id="InfoScriptRow">
+        <g transform="translate(1180, 134) scale(0.54) rotate(45 12 12)">
+          <path d="M6.707 5.293l5.293 5.292l5.293 -5.292a1 1 0 0 1 1.414 1.414l-5.292 5.293l5.292 5.293a1 1 0 0 1 -1.414 1.414l-5.293 -5.292l-5.293 5.292a1 1 0 1 1 -1.414 -1.414l5.292 -5.293l-5.292 -5.293a1 1 0 0 1 1.414 -1.414" fill="#787878"/>
+        </g>
+        <text x="1202" y="145" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="12.5" font-weight="400">Add project script</text>
+      </g>
+
+      <!-- Quiet 1px hairline -->
+      <line x1="1180" y1="162" x2="1404" y2="162" stroke="#ffffff" stroke-opacity="0.05" stroke-width="1"/>
+
+      <!-- Model Quotas -->
+      <g id="InfoModelQuotas">
+        <!-- Row 1 -->
+        <text x="1180" y="184" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="400">Gemini Models</text>
+        <rect x="1286" y="178.5" width="76" height="3.5" rx="1.75" fill="#232323"/>
+        <rect x="1286" y="178.5" width="75" height="3.5" rx="1.75" fill="#d4d4d4"/>
+        <text x="1404" y="184" text-anchor="end" fill="#e0e0e0" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="400">99%</text>
+
+        <!-- Row 2 -->
+        <text x="1180" y="206" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="400">Gemini Pro</text>
+        <rect x="1286" y="200.5" width="76" height="3.5" rx="1.75" fill="#232323"/>
+        <rect x="1286" y="200.5" width="74" height="3.5" rx="1.75" fill="#d4d4d4"/>
+        <text x="1404" y="206" text-anchor="end" fill="#e0e0e0" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="400">98%</text>
+
+        <!-- Row 3 -->
+        <text x="1180" y="228" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="400">Claude &amp; GPT</text>
+        <rect x="1286" y="222.5" width="76" height="3.5" rx="1.75" fill="#232323"/>
+        <rect x="1286" y="222.5" width="76" height="3.5" rx="1.75" fill="#d4d4d4"/>
+        <text x="1404" y="228" text-anchor="end" fill="#e0e0e0" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="400">100%</text>
+
+        <!-- Row 4 -->
+        <text x="1180" y="250" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="400">Codex</text>
+        <rect x="1286" y="244.5" width="76" height="3.5" rx="1.75" fill="#232323"/>
+        <rect x="1286" y="244.5" width="68" height="3.5" rx="1.75" fill="#d4d4d4"/>
+        <text x="1404" y="250" text-anchor="end" fill="#e0e0e0" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="400">90%</text>
+      </g>
+
+      <!-- Quiet 1px hairline -->
+      <line x1="1180" y1="268" x2="1404" y2="268" stroke="#ffffff" stroke-opacity="0.05" stroke-width="1"/>
+
+      <!-- Host Resource Monitors (CPU / Memory / Disk) -->
+      <g id="InfoHostResources">
+        <!-- CPU -->
+        <text x="1180" y="290" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="400">CPU</text>
+        <rect x="1238" y="284.5" width="54" height="3.5" rx="1.75" fill="#232323"/>
+        <rect x="1238" y="284.5" width="12" height="3.5" rx="1.75" fill="#a3a3a3"/>
+        <text x="1404" y="290" text-anchor="end" fill="#e0e0e0" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="400">18%</text>
+
+        <!-- Memory -->
+        <text x="1180" y="314" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="400">Memory</text>
+        <rect x="1238" y="308.5" width="54" height="3.5" rx="1.75" fill="#232323"/>
+        <rect x="1238" y="308.5" width="20" height="3.5" rx="1.75" fill="#a3a3a3"/>
+        <text x="1404" y="314" text-anchor="end" fill="#e0e0e0" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="400">5.65 / 15.3 GB</text>
+
+        <!-- Disk -->
+        <text x="1180" y="338" fill="#9a9a9a" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="400">Disk</text>
+        <rect x="1238" y="332.5" width="54" height="3.5" rx="1.75" fill="#232323"/>
+        <rect x="1238" y="332.5" width="32" height="3.5" rx="1.75" fill="#a3a3a3"/>
+        <text x="1404" y="338" text-anchor="end" fill="#e0e0e0" font-family="'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="400">284 / 476 GB</text>
+      </g>
+    </g>
+  </g>
+</svg>

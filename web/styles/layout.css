@@ -1,0 +1,459 @@
+/* Star Code — app layout */
+
+.app {
+  display: flex;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  background: var(--canvas);
+}
+
+/* ───────────── Sidebar (full height, #0b0b0b / frosted glass on desktop) ───────────── */
+.sidebar {
+  flex: 0 0 var(--sidebar-w);
+  width: var(--sidebar-w);
+  height: 100%;
+  background: var(--surface-recessed);
+  box-shadow: inset -1px 0 0 #ffffff0b;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  z-index: 5;
+  transition: background 180ms var(--ease);
+}
+
+/* Native Windows 11 Acrylic / Mica frosted translucency behind the sidebar */
+html.is-desktop.sb-glass,
+html.is-desktop.sb-glass body,
+html.is-desktop.sb-glass .app {
+  background: transparent !important;
+}
+
+html.is-desktop.sb-glass .sidebar {
+  background: rgb(var(--sb-glass-rgb, 2 2 3) / var(--sb-glass-alpha, 80%));
+  box-shadow: inset -1px 0 0 rgb(255 255 255 / 7%);
+  --text-secondary: #aeaeb6;
+  --text-muted: #7c7c84;
+}
+
+html.is-desktop.sb-glass .sidebar .sb-search {
+  background: rgb(255 255 255 / 6%);
+}
+html.is-desktop.sb-glass .sidebar .sb-search:focus-within {
+  background: rgb(255 255 255 / 10%);
+}
+html.is-desktop.sb-glass .sidebar .sb-hist {
+  background: rgb(255 255 255 / 6%);
+}
+html.is-desktop.sb-glass .sidebar .sb-nav-item:hover,
+html.is-desktop.sb-glass .sidebar .thread-row:hover,
+html.is-desktop.sb-glass .sidebar .proj-row:hover,
+html.is-desktop.sb-glass .sidebar .sb-utility .icon-btn:hover {
+  background: rgb(255 255 255 / 8%);
+}
+html.is-desktop.sb-glass .sidebar .sb-nav-item.active,
+html.is-desktop.sb-glass .sidebar .thread-row.active {
+  background: rgb(255 255 255 / 13%);
+}
+html.is-desktop.sb-glass .sidebar .sb-section-head:hover {
+  background: rgb(255 255 255 / 7%);
+}
+
+.sb-bg-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 148px;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: opacity 280ms var(--ease);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 76%) 46%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 76%) 46%, transparent 100%);
+}
+html[data-bg-placement="sidebar-full"] .sb-bg-layer,
+html[data-bg-placement="workspace"] .sb-bg-layer {
+  height: 100%;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 55%) 55%, rgb(0 0 0 / 28%) 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 55%) 55%, rgb(0 0 0 / 28%) 100%);
+}
+
+.app-bg-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: opacity 280ms var(--ease);
+  -webkit-mask-image: radial-gradient(120% 95% at 50% 0%, #000 0%, rgb(0 0 0 / 55%) 55%, rgb(0 0 0 / 22%) 100%);
+  mask-image: radial-gradient(120% 95% at 50% 0%, #000 0%, rgb(0 0 0 / 55%) 55%, rgb(0 0 0 / 22%) 100%);
+}
+
+.sb-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: 48px;
+  padding: 0 12px;
+  flex: none;
+  z-index: 2;
+}
+
+.sb-brand {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 24px;
+  height: 24px;
+  flex: none;
+  pointer-events: none;
+  transition: transform var(--t-hover) var(--ease);
+}
+
+.sb-head:hover .sb-brand { transform: translate(-50%, -50%) rotate(-10deg); }
+
+.sb-hist {
+  position: relative;
+  z-index: 2;
+}
+
+.sb-tools {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px 8px;
+  flex: none;
+}
+
+.sb-nav {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 10px 8px;
+  margin-bottom: 4px;
+  flex: none;
+  box-shadow: inset 0 -1px 0 var(--hairline-color);
+}
+
+.sb-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-body);
+  font-size: 13.5px;
+  text-align: left;
+  transition: background var(--t-hover) var(--ease), color var(--t-hover) var(--ease), transform var(--t-press) var(--ease);
+}
+
+.sb-nav-item:hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.sb-nav-item:active {
+  transform: scale(.985);
+}
+
+.sb-nav-item.active {
+  background: var(--surface-header);
+  color: var(--text-strong);
+}
+
+.sb-nav-ic {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  flex: none;
+  transition: color var(--t-hover) var(--ease);
+}
+
+.sb-nav-ic .ti {
+  width: 16px;
+  height: 16px;
+}
+
+.sb-nav-item:hover .sb-nav-ic,
+.sb-nav-item.active .sb-nav-ic {
+  color: var(--text-strong);
+}
+
+.sb-nav-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.sb-scroll {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 2px 10px 12px;
+}
+
+.sb-foot {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  padding: 6px 10px 10px;
+}
+
+.sb-utility {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding-top: 8px;
+  box-shadow: var(--hairline);
+  margin-top: 6px;
+}
+
+.sb-utility .icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+}
+.sb-utility .icon-btn .ti {
+  transition: transform var(--t-hover) var(--ease-spring);
+}
+.sb-utility .icon-btn:hover .ti {
+  transform: translateY(-1px) scale(1.06);
+}
+.sb-utility .icon-btn:active .ti {
+  transform: scale(.94);
+}
+
+.sb-utility .conn-note {
+  position: absolute;
+  right: 0;
+}
+.sb-utility .conn-note:empty { display: none; }
+
+/* ───────────── Main column ───────────── */
+.main {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: var(--canvas);
+}
+
+.topbar {
+  position: relative;
+  z-index: 20;
+  flex: none;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 0 20px;
+}
+
+.stage {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Chat thread canvas */
+.chat-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scroll-behavior: auto;
+  padding: 18px 24px 0;
+}
+
+.thread-col {
+  width: min(720px, 100%);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  padding-bottom: 186px;
+}
+
+/* Hero (empty / new thread) */
+.hero {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 24px 9vh;
+  overflow-y: auto;
+}
+
+.hero-inner {
+  width: min(604px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.hero-title {
+  font-size: 29px;
+  font-weight: 500;
+  letter-spacing: -.014em;
+  color: var(--text-strong);
+  text-align: center;
+  line-height: 1.15;
+  animation: hero-rise 220ms var(--ease) both;
+}
+
+.hero-sub {
+  margin-top: 9px;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  text-align: center;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  animation: hero-rise 220ms var(--ease) 35ms both;
+}
+
+.hero-composer-slot {
+  width: 100%;
+  margin-top: 26px;
+  animation: hero-rise 240ms var(--ease) 65ms both;
+}
+
+/* Floating composer dock over a #040404 fade scrim */
+.composer-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: center;
+  padding: 0 18px 16px;
+  pointer-events: none;
+}
+
+.composer-dock::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 150px;
+  background: linear-gradient(to bottom, rgb(4 4 4 / 0%) 0%, rgb(4 4 4 / 86%) 46%, #040404 72%);
+  pointer-events: none;
+}
+
+.composer-dock > * {
+  position: relative;
+  pointer-events: auto;
+  width: min(720px, 100%);
+}
+
+.main.is-hero .chat-scroll,
+.main.is-hero .composer-dock { display: none; }
+
+.main.is-thread .hero { display: none; }
+
+.main.is-hub .chat-scroll,
+.main.is-hub .hero,
+.main.is-hub .composer-dock { display: none; }
+
+.main:not(.is-hub) .hub-view { display: none; }
+
+.hub-view {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: 24px 28px 64px;
+  animation: hero-rise 180ms var(--ease) both;
+}
+
+/* Right drawer (diff) lives inside stage and pushes nothing — it floats */
+.drawer-right {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(480px, 100%);
+  z-index: 30;
+}
+
+.drawer-bottom {
+  flex: none;
+  height: 300px;
+  position: relative;
+  z-index: 25;
+}
+
+/* Info card floats top-right of the stage */
+.info-card {
+  position: absolute;
+  top: 8px;
+  right: 20px;
+  z-index: 26;
+}
+
+/* ───────────── Responsive ───────────── */
+@media (max-width: 1100px) {
+  .drawer-right { width: min(420px, 100%); }
+}
+
+@media (max-width: 860px) {
+  :root { --sidebar-w: 236px; }
+  .app.sb-collapsed .sidebar { display: none; }
+}
+
+@media (max-width: 680px) {
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(300px, 86vw);
+    transform: translateX(-102%);
+    transition: transform 260ms var(--ease);
+    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0%);
+  }
+  html.is-desktop.sb-glass .sidebar {
+    background: rgb(11 11 11 / 88%);
+    backdrop-filter: blur(18px);
+  }
+  .app.sb-open .sidebar {
+    transform: none;
+    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 55%);
+  }
+  .app.sb-collapsed .sidebar { display: flex; }
+  .topbar { padding: 0 10px 0 10px; }
+  .chat-scroll { padding: 14px 14px 0; }
+  .composer-dock { padding: 0 10px calc(10px + env(safe-area-inset-bottom)); }
+  .hero-title { font-size: 25px; }
+  .info-card { right: 10px; left: 10px; }
+  .drawer-bottom { height: 46dvh; }
+  input, textarea { font-size: 16px !important; }
+}
+
+/* Docked composer keeps the chat column width (components.css sets wrap to 100%) */
+.composer-dock > .composer-wrap { width: min(720px, 100%); }

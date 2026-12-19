@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#040404" />
+  <title>Star Code</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/starsides.svg" />
+  <link rel="stylesheet" href="/vendor/xterm/xterm.css" />
+  <link rel="stylesheet" href="/styles/tokens.css" />
+  <link rel="stylesheet" href="/styles/layout.css" />
+  <link rel="stylesheet" href="/styles/components.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <aside id="sidebar" class="sidebar" aria-label="Projects and threads"></aside>
+
+    <main id="main" class="main is-hero">
+      <div class="app-bg-layer" data-app-bg aria-hidden="true"></div>
+      <header id="topbar" class="topbar"></header>
+
+      <div class="stage">
+        <div id="chat-scroll" class="chat-scroll">
+          <div id="chat" class="thread-col" role="log" aria-live="polite"></div>
+        </div>
+
+        <section id="hero" class="hero">
+          <div class="hero-inner">
+            <h1 class="hero-title">What should we work on?</h1>
+            <p id="hero-sub" class="hero-sub">No project</p>
+            <div id="hero-composer-slot" class="hero-composer-slot"></div>
+          </div>
+        </section>
+
+        <section id="hub-view" class="hub-view" aria-label="Workspace section"></section>
+
+        <div id="composer-dock" class="composer-dock"></div>
+
+        <section id="info-card" class="info-card hidden" aria-label="Workspace info"></section>
+        <aside id="diff-drawer" class="drawer drawer-right hidden" aria-label="Changes"></aside>
+      </div>
+
+      <section id="terminal-drawer" class="drawer drawer-bottom hidden" aria-label="Terminal"></section>
+    </main>
+  </div>
+
+  <div id="layer-modals"></div>
+  <div id="layer-popovers"></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <noscript>Star Code needs JavaScript enabled.</noscript>
+  <script src="/vendor/xterm/xterm.js"></script>
+  <script src="/vendor/xterm/addon-fit.js"></script>
+  <script src="/vendor/xterm/addon-web-links.js"></script>
+  <script type="module" src="/src/app.js"></script>
+</body>
+</html>

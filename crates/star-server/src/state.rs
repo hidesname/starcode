@@ -1,0 +1,625 @@
+use crate::auth_manager::AuthFlowManager;
+use async_trait::async_trait;
+use star_protocol::{
+    ApprovalId, ApprovalRequest, ApprovalState, AuthMethodKind, BillingSource, BootstrapSnapshot,
+    ChatMessage, ProviderAccountView, ProviderAuthState, ProviderId, ProviderView, ServerEvent,
+    ThreadId, ThreadStatus,
+};
+use star_providers::auth::oauth::{is_token_expired, needs_token_refresh, refresh_oauth_token};
+use star_providers::auth::registry::is_github_models;
+use star_providers::{
+    ApprovalGate, ProviderAuthInfo, ProviderRunner, SshMcpEndpoint, supports_cli_auth,
+};
+use star_store::StarStore;
+use star_workspace::TelemetryMonitor;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::sync::{broadcast, oneshot, watch};
+
+static LOGIN_SEQ: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone)]
+pub struct AppState {
+    pub store: Arc<StarStore>,
+    pub runner: ProviderRunner,
+    pub telemetry: TelemetryMonitor,
+    pub events_tx: broadcast::Sender<ServerEvent>,
+    pub active_runs: Arc<Mutex<HashMap<ThreadId, watch::Sender<bool>>>>,
+    pub live_messages: Arc<Mutex<HashMap<ThreadId, Arc<Mutex<ChatMessage>>>>>,
+    pub pending_approvals: Arc<Mutex<HashMap<ApprovalId, oneshot::Sender<bool>>>>,
+    pub provider_auth: Arc<Mutex<HashMap<ProviderId, ProviderAuthInfo>>>,
+    pub provider_quotas: Arc<Mutex<HashMap<ProviderId, u8>>>,
+    pub active_logins: Arc<Mutex<HashMap<ProviderId, (u64, watch::Sender<bool>)>>>,
+    pub auth_flows: AuthFlowManager,
+    pub server_origin: Arc<Mutex<String>>,
+    pub mcp_token: String,
+    pub web_dir: PathBuf,
+    pub data_dir: PathBuf,
+}
+
+fn load_or_create_mcp_token(data_dir: &std::path::Path) -> String {
+    let path = data_dir.join("mcp.token");
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        let trimmed = existing.trim();
+        if trimmed.len() >= 24 {
+            return trimmed.to_string();
+        }
+    }
+    let token = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let _ = std::fs::create_dir_all(data_dir);
+    let _ = std::fs::write(&path, &token);
+    token
+}
+
+impl AppState {
+    pub fn new(store: Arc<StarStore>, web_dir: PathBuf) -> Self {
+        let data_dir = web_dir
+            .parent()
+            .map(|p| p.join(".star-data"))
+            .unwrap_or_else(|| PathBuf::from(".star-data"));
+        Self::with_data_dir(store, web_dir, data_dir)
+    }
+
+    pub fn with_data_dir(store: Arc<StarStore>, web_dir: PathBuf, data_dir: PathBuf) -> Self {
+        let (events_tx, _) = broadcast::channel(512);
+        let mcp_token = load_or_create_mcp_token(&data_dir);
+        Self {
+            store,
+            runner: ProviderRunner::new(),
+            telemetry: TelemetryMonitor::new(),
+            events_tx,
+            active_runs: Arc::new(Mutex::new(HashMap::new())),
+            live_messages: Arc::new(Mutex::new(HashMap::new())),
+            pending_approvals: Arc::new(Mutex::new(HashMap::new())),
+            provider_auth: Arc::new(Mutex::new(HashMap::new())),
+            provider_quotas: Arc::new(Mutex::new(HashMap::new())),
+            active_logins: Arc::new(Mutex::new(HashMap::new())),
+            auth_flows: AuthFlowManager::new(),
+            server_origin: Arc::new(Mutex::new("http://127.0.0.1:7410".into())),
+            mcp_token,
+            web_dir,
+            data_dir,
+        }
+    }
+
+    pub fn ssh_mcp_endpoint(&self) -> SshMcpEndpoint {
+        SshMcpEndpoint {
+            url: format!("{}/mcp/ssh", self.server_origin().trim_end_matches('/')),
+            bearer_token: self.mcp_token.clone(),
+        }
+    }
+
+    pub fn set_server_origin(&self, origin: String) {
+        if let Ok(mut guard) = self.server_origin.lock() {
+            *guard = origin;
+        }
+    }
+
+    pub fn server_origin(&self) -> String {
+        self.server_origin
+            .lock()
+            .map(|s| s.clone())
+            .unwrap_or_else(|_| "http://127.0.0.1:7410".into())
+    }
+
+    pub fn broadcast(&self, event: ServerEvent) {
+        let _ = self.events_tx.send(event);
+    }
+
+    pub fn provider_views(&self) -> anyhow::Result<Vec<ProviderView>> {
+        let configs = self.store.list_providers()?;
+        let auth = self
+            .provider_auth
+            .lock()
+            .map(|m| m.clone())
+            .unwrap_or_default();
+        let quotas = self
+            .provider_quotas
+            .lock()
+            .map(|m| m.clone())
+            .unwrap_or_default();
+        let sessions = self.auth_flows.snapshot_views();
+        let all_accounts = self.store.list_all_provider_accounts().unwrap_or_default();
+        let mut accounts_by_provider: HashMap<String, Vec<ProviderAccountView>> = HashMap::new();
+        for acct in all_accounts {
+            accounts_by_provider
+                .entry(acct.provider_id.clone())
+                .or_default()
+                .push(acct);
+        }
+        // Synthesize a clean non-secret account profile for legacy provider-level API keys
+        // (stored in Windows Credential Manager) so existing providers automatically appear
+        // in the connected account management UI with zero manual migration.
+        for cfg in &configs {
+            if !supports_cli_auth(&cfg.kind)
+                && cfg.api_key.as_deref().is_some_and(|k| !k.trim().is_empty())
+                && !accounts_by_provider.contains_key(&cfg.id)
+            {
+                let billing = if is_github_models(cfg) {
+                    BillingSource::FreeOrIncluded
+                } else {
+                    BillingSource::ApiKey
+                };
+                accounts_by_provider.insert(
+                    cfg.id.clone(),
+                    vec![ProviderAccountView {
+                        id: format!("legacy-{}", cfg.id),
+                        provider_id: cfg.id.clone(),
+                        method_id: "api-key".into(),
+                        auth_kind: AuthMethodKind::ApiKey,
+                        billing_source: billing,
+                        active: true,
+                        display_name: Some(format!("{} API Key", cfg.name)),
+                        email: None,
+                        username: None,
+                        avatar_url: None,
+                        plan_label: None,
+                        scopes: vec![],
+                        expires_at: None,
+                        can_refresh: false,
+                        status: ProviderAuthState::SignedIn,
+                        status_detail: Some(format!(
+                            "Stored securely in {}",
+                            self.store.vault_backend_name()
+                        )),
+                        quota_summary: None,
+                        quota_reset_at: None,
+                        verified_at: None,
+                        created_at: String::new(),
+                        updated_at: String::new(),
+                    }],
+                );
+            }
+        }
+        let mut views =
+            ProviderRunner::build_provider_views_full(&configs, &auth, &accounts_by_provider, &sessions);
+        for v in &mut views {
+            if let Some(&pct) = quotas.get(&v.id) {
+                v.quota_percent = Some(pct);
+            }
+        }
+        Ok(views)
+    }
+
+    pub fn set_provider_quota(&self, provider_id: &str, pct: u8) {
+        if let Ok(mut map) = self.provider_quotas.lock() {
+            map.insert(provider_id.to_string(), pct);
+        }
+    }
+
+    pub fn broadcast_providers(&self) {
+        if let Ok(providers) = self.provider_views() {
+            self.broadcast(ServerEvent::ProvidersUpdated { providers });
+        }
+    }
+
+    pub fn broadcast_ssh_hosts(&self) {
+        if let Ok(hosts) = self.store.list_ssh_host_views() {
+            self.broadcast(ServerEvent::SshHostsUpdated { hosts });
+        }
+    }
+
+    pub fn set_provider_auth(&self, provider_id: &str, info: ProviderAuthInfo) {
+        if let Ok(mut map) = self.provider_auth.lock() {
+            map.insert(provider_id.to_string(), info);
+        }
+    }
+
+    pub fn register_login(&self, provider_id: &str) -> (u64, watch::Receiver<bool>) {
+        let seq = LOGIN_SEQ.fetch_add(1, Ordering::Relaxed);
+        let (tx, rx) = watch::channel(false);
+        if let Ok(mut map) = self.active_logins.lock() {
+            if let Some((_, prev_tx)) = map.insert(provider_id.to_string(), (seq, tx)) {
+                let _ = prev_tx.send(true);
+            }
+        }
+        (seq, rx)
+    }
+
+    pub fn is_login_current(&self, provider_id: &str, seq: u64) -> bool {
+        self.active_logins
+            .lock()
+            .ok()
+            .and_then(|m| m.get(provider_id).map(|(s, _)| *s == seq))
+            .unwrap_or(false)
+    }
+
+    pub fn clear_login_if_current(&self, provider_id: &str, seq: u64) -> bool {
+        if let Ok(mut map) = self.active_logins.lock() {
+            if map.get(provider_id).is_some_and(|(s, _)| *s == seq) {
+                map.remove(provider_id);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn cancel_provider_login(&self, provider_id: &str) -> bool {
+        if let Ok(mut map) = self.active_logins.lock() {
+            if let Some((_, tx)) = map.remove(provider_id) {
+                let _ = tx.send(true);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub async fn refresh_provider_auth(&self, provider_id: &str) -> Option<ProviderAuthInfo> {
+        let cfg = self.store.get_provider(provider_id).ok()?;
+        if !supports_cli_auth(&cfg.kind) {
+            return None;
+        }
+        let info = ProviderRunner::check_provider_auth(&cfg).await;
+        // Do not overwrite an active Pending browser login flow.
+        let is_pending = self
+            .active_logins
+            .lock()
+            .map(|m| m.contains_key(provider_id))
+            .unwrap_or(false);
+        if !is_pending {
+            self.set_provider_auth(provider_id, info.clone());
+            self.broadcast_providers();
+        }
+        Some(info)
+    }
+
+    pub async fn refresh_all_provider_auth(&self) {
+        let Ok(configs) = self.store.list_providers() else {
+            return;
+        };
+        let mut tasks = Vec::new();
+        for cfg in configs {
+            if !supports_cli_auth(&cfg.kind) {
+                continue;
+            }
+            let id = cfg.id.clone();
+            tasks.push(tokio::spawn(async move {
+                let info = ProviderRunner::check_provider_auth(&cfg).await;
+                (id, info)
+            }));
+        }
+        let mut changed = false;
+        for t in tasks {
+            if let Ok((id, info)) = t.await {
+                if info.state == ProviderAuthState::NotApplicable {
+                    continue;
+                }
+                let is_pending = self
+                    .active_logins
+                    .lock()
+                    .map(|m| m.contains_key(&id))
+                    .unwrap_or(false);
+                if !is_pending {
+                    self.set_provider_auth(&id, info);
+                    changed = true;
+                }
+            }
+        }
+        // Check saved HTTP OAuth accounts for impending/past token expiry and refresh silently
+        // when a refresh token is available.
+        if let Ok(accounts) = self.store.list_all_provider_accounts() {
+            for mut acct in accounts {
+                if !acct.active {
+                    continue;
+                }
+                if needs_token_refresh(acct.expires_at.as_deref(), 300) {
+                    if let Ok(Some(secret)) = self.store.get_provider_account_secret(&acct.id) {
+                        if secret.refresh_token.as_deref().is_some_and(|s| !s.trim().is_empty())
+                            && secret.token_endpoint.as_deref().is_some_and(|s| !s.trim().is_empty())
+                        {
+                            match refresh_oauth_token(self.runner.http_client(), &secret).await {
+                                Ok((refreshed, new_exp)) => {
+                                    let _ = self.store.update_provider_account_tokens(
+                                        &acct.id,
+                                        &refreshed,
+                                        new_exp,
+                                        ProviderAuthState::SignedIn,
+                                        Some("Session refreshed automatically".into()),
+                                    );
+                                    changed = true;
+                                }
+                                Err(_) if is_token_expired(acct.expires_at.as_deref()) => {
+                                    acct.status = ProviderAuthState::Expired;
+                                    acct.status_detail = Some("Session expired — click Reconnect.".into());
+                                    let _ = self.store.upsert_provider_account(&acct, None);
+                                    changed = true;
+                                }
+                                Err(_) => {}
+                            }
+                        } else if is_token_expired(acct.expires_at.as_deref())
+                            && acct.status != ProviderAuthState::Expired
+                        {
+                            acct.status = ProviderAuthState::Expired;
+                            acct.status_detail = Some("Session expired — click Reconnect.".into());
+                            let _ = self.store.upsert_provider_account(&acct, None);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        if changed {
+            self.broadcast_providers();
+        }
+    }
+
+    pub fn bootstrap_snapshot(&self) -> anyhow::Result<BootstrapSnapshot> {
+        Ok(BootstrapSnapshot {
+            host: self.telemetry.sample(),
+            projects: self.store.list_projects()?,
+            threads: self.store.list_threads()?,
+            providers: self.provider_views()?,
+            settings: self.store.get_settings()?,
+            ssh_hosts: self.store.list_ssh_host_views()?,
+        })
+    }
+
+    pub fn set_live_message(&self, thread_id: &str, msg: Arc<Mutex<ChatMessage>>) {
+        if let Ok(mut map) = self.live_messages.lock() {
+            map.insert(thread_id.to_string(), msg);
+        }
+    }
+
+    pub fn clear_live_message(&self, thread_id: &str, message_id: &str) {
+        if let Ok(mut map) = self.live_messages.lock() {
+            let matches = map
+                .get(thread_id)
+                .and_then(|entry| entry.lock().ok().map(|m| m.id == message_id))
+                .unwrap_or(false);
+            if matches {
+                map.remove(thread_id);
+            }
+        }
+    }
+
+    pub fn live_message_snapshot(&self, thread_id: &str) -> Option<ChatMessage> {
+        let entry = self.live_messages.lock().ok()?.get(thread_id).cloned()?;
+        let snap = entry.lock().ok()?.clone();
+        Some(snap)
+    }
+
+    /// Resolve a thread's working directory strictly:
+    /// - Threads bound to a worktree or project require that directory to exist on disk
+    ///   (never silently falling back to the daemon directory).
+    /// - Intentionally projectless threads fall back to the daemon's current directory.
+    pub fn resolve_thread_cwd_checked(&self, thread_id: &str) -> anyhow::Result<Option<PathBuf>> {
+        let thread = self.store.get_thread(thread_id)?;
+        if let Some(wt) = thread.worktree_path.as_deref().filter(|s| !s.trim().is_empty()) {
+            let p = PathBuf::from(wt);
+            if p.is_dir() {
+                return Ok(Some(p));
+            }
+            anyhow::bail!(
+                "Thread worktree folder '{}' no longer exists on disk. Reopen or recreate the worktree before running workspace actions.",
+                wt
+            );
+        }
+        if let Some(pid) = thread.project_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            let project = self.store.get_project(pid).map_err(|_| {
+                anyhow::anyhow!("The project assigned to this thread no longer exists.")
+            })?;
+            let p = PathBuf::from(&project.path);
+            if p.is_dir() {
+                return Ok(Some(p));
+            }
+            anyhow::bail!(
+                "Project folder '{}' no longer exists on disk. Update the project path in the sidebar before continuing.",
+                project.path
+            );
+        }
+        Ok(std::env::current_dir().ok())
+    }
+
+    pub fn resolve_thread_cwd(&self, thread_id: &str) -> Option<PathBuf> {
+        self.resolve_thread_cwd_checked(thread_id).ok().flatten()
+    }
+
+    pub fn resolve_approval(&self, approval_id: &str, approved: bool) -> anyhow::Result<ApprovalRequest> {
+        let _runs = self.active_runs.lock().map_err(|_| anyhow::anyhow!("Run registry unavailable"))?;
+        let current = self.store.get_approval(approval_id)?;
+        if current.state != ApprovalState::Pending {
+            return Ok(current);
+        }
+        let state = if approved {
+            ApprovalState::Approved
+        } else {
+            ApprovalState::Declined
+        };
+        let updated = self.store.update_approval_state(approval_id, state)?;
+        if let Ok(mut map) = self.pending_approvals.lock() {
+            if let Some(tx) = map.remove(approval_id) {
+                let _ = tx.send(approved);
+            }
+        }
+        self.broadcast(ServerEvent::ApprovalUpdated {
+            approval: updated.clone(),
+        });
+        if let Ok(thread) = self.store.get_thread(&updated.thread_id) {
+            self.broadcast(ServerEvent::ThreadUpdated { thread });
+        }
+        Ok(updated)
+    }
+}
+
+/// Bridges `star_providers::ApprovalGate` into SQLite persistence + live WebSocket approval cards.
+pub struct ServerApprovalGate {
+    state: AppState,
+    cancel: watch::Receiver<bool>,
+}
+
+impl ServerApprovalGate {
+    pub fn new(state: AppState, cancel: watch::Receiver<bool>) -> Self {
+        Self { state, cancel }
+    }
+
+    fn register(&self, req: ApprovalRequest) -> Option<(ApprovalRequest, oneshot::Receiver<bool>)> {
+        let _runs = self.state.active_runs.lock().ok()?;
+        if *self.cancel.borrow() { return None; }
+        let (tx, rx) = oneshot::channel();
+        let mut pending = self.state.pending_approvals.lock().ok()?;
+        let saved = self.state.store.create_approval(&req).ok()?;
+        pending.insert(saved.id.clone(), tx);
+        drop(pending);
+
+        if let Ok(thread) = self
+            .state
+            .store
+            .set_thread_status(&saved.thread_id, ThreadStatus::WaitingApproval)
+        {
+            self.state.broadcast(ServerEvent::ThreadUpdated { thread });
+        }
+        self.state.broadcast(ServerEvent::ApprovalUpdated {
+            approval: saved.clone(),
+        });
+
+        Some((saved, rx))
+    }
+}
+
+#[async_trait]
+impl ApprovalGate for ServerApprovalGate {
+    async fn request_approval(&self, req: ApprovalRequest) -> bool {
+        let Some((saved, rx)) = self.register(req) else { return false };
+        let mut cancel_rx = self.cancel.clone();
+        let approved = tokio::select! {
+            res = rx => res.unwrap_or(false),
+            _ = async {
+                while !*cancel_rx.borrow() {
+                    if cancel_rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            } => {
+                if let Ok(mut map) = self.state.pending_approvals.lock() {
+                    map.remove(&saved.id);
+                }
+                false
+            }
+        };
+
+        let Ok(_runs) = self.state.active_runs.lock() else { return false };
+        if *self.cancel.borrow() { return false; }
+        if let Ok(thread) = self.state.store.set_thread_status(&saved.thread_id, ThreadStatus::Running)
+        {
+            self.state.broadcast(ServerEvent::ThreadUpdated { thread });
+        }
+
+        approved
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stopped_approval_cannot_revive_a_settled_thread_or_change_decision() {
+        let store = Arc::new(StarStore::in_memory().unwrap());
+        let thread = store.create_thread(&serde_json::from_str("{}").unwrap()).unwrap();
+        let state = AppState::new(store, PathBuf::new());
+        let (tx, rx) = watch::channel(false);
+        state.active_runs.lock().unwrap().insert(thread.id.clone(), tx);
+        let gate = ServerApprovalGate::new(state.clone(), rx);
+        let req = ApprovalRequest {
+            id: "test-approval".into(), thread_id: thread.id.clone(), run_id: "run".into(),
+            title: "Test".into(), command: "test".into(), detail: None,
+            state: ApprovalState::Pending, created_at: String::new(),
+        };
+        let mut events = state.events_tx.subscribe();
+        let waiting = tokio::spawn(async move { gate.request_approval(req).await });
+        assert!(matches!(events.recv().await.unwrap(), ServerEvent::ThreadUpdated { .. }));
+        crate::orchestrator::stop_thread_run(&state, &thread.id);
+        state.store.set_thread_status(&thread.id, ThreadStatus::Settled).unwrap();
+        assert!(!waiting.await.unwrap());
+        assert_eq!(state.store.get_thread(&thread.id).unwrap().status, ThreadStatus::Settled);
+        assert_eq!(state.resolve_approval("test-approval", true).unwrap().state, ApprovalState::Declined);
+        assert!(state.pending_approvals.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn missing_project_directory_does_not_fallback_to_daemon_cwd() {
+        let store = Arc::new(StarStore::in_memory().unwrap());
+        let missing_dir = std::env::temp_dir().join("star-code-definitely-missing-dir-9999");
+        let _ = std::fs::remove_dir_all(&missing_dir);
+        let project = store
+            .create_project(&star_protocol::CreateProjectRequest {
+                name: "Missing".into(),
+                path: missing_dir.to_string_lossy().to_string(),
+                icon: None,
+            })
+            .unwrap();
+        let bound_thread = store
+            .create_thread(&star_protocol::CreateThreadRequest {
+                project_id: Some(project.id),
+                title: Some("Bound".into()),
+                model_selection: None,
+                permission_mode: None,
+                create_worktree: None,
+            })
+            .unwrap();
+        let projectless_thread = store
+            .create_thread(&serde_json::from_str("{}").unwrap())
+            .unwrap();
+        let state = AppState::new(store, PathBuf::new());
+
+        assert!(state.resolve_thread_cwd_checked(&bound_thread.id).is_err());
+        assert!(state.resolve_thread_cwd_checked(&projectless_thread.id).is_ok());
+    }
+
+    #[test]
+    fn live_message_snapshot_guards_against_stale_cleanup() {
+        let store = Arc::new(StarStore::in_memory().unwrap());
+        let state = AppState::new(store, PathBuf::new());
+        let msg_a = Arc::new(Mutex::new(ChatMessage {
+            id: "msg-a".into(),
+            thread_id: "t1".into(),
+            run_id: Some("r1".into()),
+            role: star_protocol::MessageRole::Assistant,
+            text: "streaming...".into(),
+            reasoning: Some("thinking".into()),
+            reasoning_ms: None,
+            tool_steps: vec![],
+            model_label: None,
+            input_tokens: None,
+            output_tokens: None,
+            cost_usd: None,
+            duration_ms: None,
+            tokens_per_sec: None,
+            created_at: String::new(),
+        }));
+        let msg_b = Arc::new(Mutex::new(ChatMessage {
+            id: "msg-b".into(),
+            thread_id: "t1".into(),
+            run_id: Some("r2".into()),
+            role: star_protocol::MessageRole::Assistant,
+            text: "replacement".into(),
+            reasoning: None,
+            reasoning_ms: None,
+            tool_steps: vec![],
+            model_label: None,
+            input_tokens: None,
+            output_tokens: None,
+            cost_usd: None,
+            duration_ms: None,
+            tokens_per_sec: None,
+            created_at: String::new(),
+        }));
+
+        state.set_live_message("t1", msg_a);
+        assert_eq!(state.live_message_snapshot("t1").unwrap().text, "streaming...");
+
+        state.set_live_message("t1", msg_b);
+        // Stale cleanup for msg-a must not remove msg-b.
+        state.clear_live_message("t1", "msg-a");
+        assert_eq!(state.live_message_snapshot("t1").unwrap().id, "msg-b");
+
+        state.clear_live_message("t1", "msg-b");
+        assert!(state.live_message_snapshot("t1").is_none());
+    }
+}

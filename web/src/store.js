@@ -1,0 +1,429 @@
+// src/store.js — reactive client state store.
+// Topic-based pub/sub: components subscribe to the slices they render and are
+// notified with precise payloads (so streaming deltas patch only one message).
+
+const listeners = new Map()
+
+export const EFFORTS = ['Low', 'Medium', 'High', 'Extra']
+export const PERMISSION_MODES = ['supervised', 'auto-accept-edits', 'full-access']
+export const PERMISSION_LABEL = {
+  supervised: 'Supervised',
+  'auto-accept-edits': 'Auto-accept edits',
+  'full-access': 'Full access',
+}
+
+export const state = {
+  connection: 'connecting', // connecting | online | offline
+  booted: false,
+  host: null, // HostTelemetry
+  projects: [],
+  threads: [], // ThreadSummary[]
+  providers: [], // ProviderView[]
+  sshHosts: [], // SshHostView[]
+  settings: null, // AppSettings
+
+  // Routing & history stack
+  route: { type: 'new', projectId: null }, // {type:'thread', id} | {type:'new', projectId} | {type:'hub', hub}
+  history: { stack: [], index: -1 },
+
+  // Active thread
+  activeThreadId: null,
+  detail: null, // ThreadDetail of active thread
+  detailLoading: false,
+  runErrors: {}, // threadId -> error string (last run)
+  authFlows: {}, // providerId -> AuthFlowSessionView
+
+  // Composer draft (new-thread context)
+  draft: {
+    selection: null, // ModelSelection
+    permissionMode: null,
+    createWorktree: false,
+  },
+  sending: false,
+
+  // UI flags
+  ui: {
+    infoCard: false,
+    diffDrawer: false,
+    terminalDrawer: false,
+    settings: false,
+    settingsTab: 'providers',
+    palette: false,
+    addProject: false,
+    search: '',
+    collapsed: loadJSON('sc.collapsed', {}),
+    confirmDeleteThread: loadJSON('sc.confirmDeleteThread', true) !== false,
+    settledOpen: false,
+    sidebarOpen: false,
+  },
+
+  terminal: {
+    sessionId: 'term-' + Math.random().toString(36).slice(2, 10),
+    lines: [], // {kind:'cmd'|'out'|'exit', text, code?}
+    running: false,
+  },
+}
+
+function loadJSON(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback }
+}
+
+export function saveJSON(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* ignore */ }
+}
+
+export function on(topic, fn) {
+  if (!listeners.has(topic)) listeners.set(topic, new Set())
+  listeners.get(topic).add(fn)
+  return () => listeners.get(topic).delete(fn)
+}
+
+export function emit(topic, payload) {
+  const set = listeners.get(topic)
+  if (set) for (const fn of [...set]) {
+    try { fn(payload) } catch (err) { console.error(`[store:${topic}]`, err) }
+  }
+}
+
+export function setUI(patch) {
+  Object.assign(state.ui, patch)
+  emit('ui', patch)
+}
+
+export function setConfirmDeleteThread(enabled) {
+  const next = !!enabled
+  saveJSON('sc.confirmDeleteThread', next)
+  setUI({ confirmDeleteThread: next })
+}
+
+// ───────────── Selectors ─────────────
+export const projectById = (id) => state.projects.find((p) => p.id === id) || null
+export const threadById = (id) => state.threads.find((t) => t.id === id) || null
+export const providerById = (id) => state.providers.find((p) => p.id === id) || null
+
+export function activeSummary() {
+  if (state.detail && state.detail.summary.id === state.activeThreadId) return state.detail.summary
+  return state.activeThreadId ? threadById(state.activeThreadId) : null
+}
+
+/** The project in context: active thread's project or the draft's project. */
+export function contextProject() {
+  if (state.route.type === 'thread') {
+    const s = activeSummary()
+    return s && s.projectId ? projectById(s.projectId) : null
+  }
+  return state.route.projectId ? projectById(state.route.projectId) : null
+}
+
+export function contextCwd() {
+  const s = state.route.type === 'thread' ? activeSummary() : null
+  if (s && s.worktreePath) return s.worktreePath
+  const p = contextProject()
+  return p ? p.path : null
+}
+
+export function isRunning(summary = activeSummary()) {
+  return !!summary && (summary.status === 'running' || summary.status === 'waiting-approval')
+}
+
+export function modelOf(selection) {
+  if (!selection) return null
+  const p = providerById(selection.providerId)
+  return p ? p.models.find((m) => m.id === selection.modelId) || null : null
+}
+
+export function modelLabel(selection) {
+  if (!selection) return 'Choose model'
+  const m = modelOf(selection)
+  return m ? m.label || m.id : selection.modelId || 'Choose model'
+}
+
+export function effortLevels(selection) {
+  const m = modelOf(selection)
+  return m && m.effortLevels && m.effortLevels.length ? m.effortLevels : EFFORTS
+}
+
+/** Default selection from settings, falling back to the first ready model. */
+export function defaultSelection() {
+  const s = state.settings
+  if (s && s.defaultProviderId) {
+    const p = providerById(s.defaultProviderId)
+    if (p && p.enabled) {
+      const modelId = p.models.some((m) => m.id === s.defaultModelId) ? s.defaultModelId : (p.models[0]?.id || s.defaultModelId)
+      return { providerId: p.id, modelId, effort: s.defaultEffort || 'High' }
+    }
+  }
+  const p = state.providers.find((x) => x.enabled && x.available && x.models.length) ||
+    state.providers.find((x) => x.enabled && x.models.length)
+  if (p) return { providerId: p.id, modelId: p.models[0].id, effort: p.models[0].defaultEffort || s?.defaultEffort || 'High' }
+  if (s) return { providerId: s.defaultProviderId, modelId: s.defaultModelId, effort: s.defaultEffort || 'High' }
+  return null
+}
+
+/** Selection + permission currently shown in the composer. */
+export function composerSelection() {
+  if (state.route.type === 'thread') {
+    const s = activeSummary()
+    if (s) return s.modelSelection
+  }
+  return state.draft.selection || defaultSelection()
+}
+
+export function composerPermission() {
+  if (state.route.type === 'thread') {
+    const s = activeSummary()
+    if (s) return s.permissionMode
+  }
+  return state.draft.permissionMode || state.settings?.defaultPermissionMode || 'supervised'
+}
+
+function sortThreads() {
+  state.threads.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+}
+
+// ───────────── History stack ─────────────
+function sameRoute(a, b) {
+  if (!a || !b || a.type !== b.type) return false
+  if (a.type === 'thread') return a.id === b.id
+  if (a.type === 'hub') return a.hub === b.hub
+  return a.projectId === b.projectId
+}
+
+export function pushHistory(route) {
+  const h = state.history
+  if (sameRoute(h.stack[h.index], route)) return
+  h.stack = h.stack.slice(0, h.index + 1)
+  h.stack.push(route)
+  if (h.stack.length > 100) h.stack.shift()
+  h.index = h.stack.length - 1
+  emit('history')
+}
+
+export function canBack() { return state.history.index > 0 }
+export function canForward() { return state.history.index < state.history.stack.length - 1 }
+
+export function stepHistory(dir) {
+  const h = state.history
+  const next = h.index + dir
+  if (next < 0 || next >= h.stack.length) return null
+  h.index = next
+  emit('history')
+  return h.stack[next]
+}
+
+/** Drop history entries pointing to a deleted thread. */
+export function pruneHistory(threadId) {
+  const h = state.history
+  const cur = h.stack[h.index]
+  h.stack = h.stack.filter((r) => !(r.type === 'thread' && r.id === threadId))
+  h.index = Math.max(0, Math.min(h.stack.length - 1, cur ? h.stack.indexOf(cur) : h.stack.length - 1))
+  emit('history')
+}
+
+// ───────────── Snapshot & server events ─────────────
+export function applySnapshot(snap) {
+  if (!snap) return
+  state.host = snap.host || state.host
+  state.projects = snap.projects || []
+  state.threads = snap.threads || []
+  state.providers = snap.providers || []
+  state.sshHosts = snap.sshHosts || []
+  state.settings = snap.settings || state.settings
+  sortThreads()
+  state.booted = true
+  emit('host', state.host)
+  emit('projects')
+  emit('threads')
+  emit('providers')
+  emit('sshHosts')
+  emit('settings')
+}
+
+export function setDetail(detail) {
+  state.detail = detail
+  state.detailLoading = false
+  if (detail) upsertThread(detail.summary, false)
+  emit('active')
+}
+
+function upsertThread(summary, notify = true) {
+  const i = state.threads.findIndex((t) => t.id === summary.id)
+  if (i >= 0) state.threads[i] = summary
+  else state.threads.push(summary)
+  sortThreads()
+  if (notify) emit('threads')
+}
+
+function activeMessages(threadId) {
+  if (!state.detail || state.detail.summary.id !== threadId) return null
+  return state.detail.messages
+}
+
+export function applyServerEvent(ev) {
+  switch (ev.type) {
+    case 'hello':
+      applySnapshot(ev.snapshot)
+      emit('hello')
+      break
+
+    case 'host_telemetry':
+      state.host = ev.host
+      emit('host', ev.host)
+      break
+
+    case 'projects_updated':
+      state.projects = ev.projects || []
+      emit('projects')
+      break
+
+    case 'providers_updated':
+      state.providers = ev.providers || []
+      for (const p of state.providers) {
+        if (p.activeAuthSession) state.authFlows[p.id] = p.activeAuthSession
+      }
+      emit('providers')
+      break
+
+    case 'auth_flow_updated':
+      if (ev.session?.providerId) {
+        state.authFlows[ev.session.providerId] = ev.session
+        emit('authFlow', ev.session)
+      }
+      break
+
+    case 'settings_updated':
+      state.settings = ev.settings
+      emit('settings')
+      break
+
+    case 'ssh_hosts_updated':
+      state.sshHosts = ev.hosts || []
+      emit('sshHosts')
+      break
+
+    case 'thread_updated': {
+      const t = ev.thread
+      upsertThread(t)
+      if (state.detail && state.detail.summary.id === t.id) {
+        state.detail.summary = t
+        emit('active:summary', t)
+      }
+      break
+    }
+
+    case 'thread_deleted': {
+      delete state.runErrors[ev.thread_id]
+      emit('thread:deleted', ev.thread_id)
+      break
+    }
+
+    case 'message_added': {
+      if (ev.message.role === 'user') delete state.runErrors[ev.thread_id]
+      const msgs = activeMessages(ev.thread_id)
+      if (msgs && !msgs.some((m) => m.id === ev.message.id)) {
+        msgs.push(ev.message)
+        emit('message:add', ev.message)
+      }
+      break
+    }
+
+    case 'text_delta':
+    case 'reasoning_delta': {
+      const msgs = activeMessages(ev.thread_id)
+      const m = msgs && msgs.find((x) => x.id === ev.message_id)
+      if (!m) break
+      if (ev.type === 'text_delta') {
+        if (!m.text && m.reasoning && m._reasoningStart && m.reasoningMs == null) {
+          m.reasoningMs = Date.now() - m._reasoningStart
+        }
+        m.text = (m.text || '') + ev.delta
+        emit('message:update', { id: m.id, part: 'text' })
+      } else {
+        if (!m.reasoning) m._reasoningStart = Date.now()
+        m.reasoning = (m.reasoning || '') + ev.delta
+        emit('message:update', { id: m.id, part: 'reasoning' })
+      }
+      break
+    }
+
+    case 'text_replaced': {
+      const msgs = activeMessages(ev.thread_id)
+      const m = msgs && msgs.find((x) => x.id === ev.message_id)
+      if (!m) break
+      m.text = ev.text || ''
+      emit('message:update', { id: m.id, part: 'text' })
+      break
+    }
+
+    case 'tool_step_updated': {
+      const msgs = activeMessages(ev.thread_id)
+      const m = msgs && msgs.find((x) => x.id === ev.message_id)
+      if (!m) break
+      m.toolSteps = m.toolSteps || []
+      const i = m.toolSteps.findIndex((s) => s.id === ev.step.id)
+      if (i >= 0) m.toolSteps[i] = ev.step
+      else m.toolSteps.push(ev.step)
+      emit('message:update', { id: m.id, part: 'tools' })
+      break
+    }
+
+    case 'run_finished': {
+      const msgs = activeMessages(ev.thread_id)
+      if (msgs) {
+        const i = msgs.findIndex((x) => x.id === ev.message.id)
+        if (i >= 0) msgs[i] = ev.message
+        else msgs.push(ev.message)
+        emit('message:update', { id: ev.message.id, part: 'all' })
+      }
+      emit('run:finished', ev)
+      break
+    }
+
+    case 'run_error':
+      state.runErrors[ev.thread_id] = ev.error
+      emit('run:error', ev)
+      break
+
+    case 'approval_updated': {
+      const a = ev.approval
+      if (state.detail && state.detail.summary.id === a.threadId) {
+        const list = state.detail.approvals
+        const i = list.findIndex((x) => x.id === a.id)
+        if (i >= 0) list[i] = a
+        else list.push(a)
+        emit('approval', a)
+      }
+      break
+    }
+
+    case 'checkpoint_added': {
+      const c = ev.checkpoint
+      if (state.detail && state.detail.summary.id === c.threadId) {
+        if (!state.detail.checkpoints.some((x) => x.id === c.id)) state.detail.checkpoints.push(c)
+        emit('checkpoints')
+      }
+      break
+    }
+
+    case 'terminal_output': {
+      if (ev.session_id !== state.terminal.sessionId) break
+      const lines = state.terminal.lines
+      if (ev.chunk) lines.push({ kind: 'out', text: ev.chunk })
+      if (ev.exited !== null && ev.exited !== undefined) {
+        lines.push({ kind: 'exit', code: ev.exited })
+        state.terminal.running = false
+      }
+      if (lines.length > 4000) lines.splice(0, lines.length - 4000)
+      emit('terminal', ev)
+      break
+    }
+
+    default:
+      break
+  }
+}
+
+export function setConnection(status) {
+  state.connection = status
+  emit('connection', status)
+}

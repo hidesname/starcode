@@ -1,0 +1,299 @@
+// src/app.js — wires store, API/WebSocket and components together; binds
+// keyboard shortcuts (Ctrl+K, Esc, Alt+Left/Right) and offline handling.
+
+import { api, socket } from './api.js'
+import {
+  state, on, setUI, applySnapshot, applyServerEvent, setConnection, threadById, activeSummary, isRunning,
+} from './store.js'
+import { navigate, goBack, goForward, onThreadGone } from './actions.js'
+import { toast, closePopover, hasPopover } from './util.js'
+import { mountSidebar } from './components/sidebar.js'
+import { mountTopbar } from './components/topbar.js'
+import { mountChat } from './components/chat.js'
+import { mountComposer } from './components/composer.js'
+import { mountInfoCard } from './components/infoCard.js'
+import { mountSettings } from './components/settingsModal.js'
+import { mountDiffDrawer, mountTerminalDrawer, mountPalette } from './components/drawers.js'
+import { mountHubView, HUB_META } from './components/hubView.js'
+import { mountContextMenu, closeContextMenu, hasContextMenu } from './components/contextMenu.js'
+import { closeTopModal, hasModal } from './components/modal.js'
+import { applyAppearance, applySidebarGlass } from './backgrounds.js'
+
+const $id = (id) => document.getElementById(id)
+
+function parseHash() {
+  try { decodeURIComponent(location.hash) } catch { return null }
+  const m = location.hash.match(/^#\/thread\/([^/?#]+)/)
+  if (m) return { type: 'thread', id: decodeURIComponent(m[1]) }
+  const h = location.hash.match(/^#\/hub\/([^/?#]+)/)
+  if (h) {
+    const id = decodeURIComponent(h[1])
+    if (Object.hasOwn(HUB_META, id)) return { type: 'hub', hub: id }
+  }
+  const p = location.hash.match(/^#\/new(?:\/([^/?#]+))?/)
+  if (p) return { type: 'new', projectId: p[1] ? decodeURIComponent(p[1]) : null }
+  return null
+}
+
+function writeHash(route) {
+  const hash = route.type === 'thread'
+    ? `#/thread/${encodeURIComponent(route.id)}`
+    : route.type === 'hub'
+      ? `#/hub/${encodeURIComponent(route.hub)}`
+      : `#/new${route.projectId ? '/' + encodeURIComponent(route.projectId) : ''}`
+  if (location.hash !== hash) history.replaceState(null, '', hash)
+}
+
+function applyMotion() {
+  document.documentElement.classList.toggle('reduced', !!state.settings?.reducedMotion)
+  applyAppearance(state.settings)
+}
+
+function syncDocumentTitle() {
+  if (state.route.type === 'hub') {
+    const meta = HUB_META[state.route.hub]
+    document.title = meta ? `${meta.label} — Star Code` : 'Star Code'
+    return
+  }
+  const s = state.route.type === 'thread' ? activeSummary() : null
+  document.title = s && s.title ? `${s.title} — Star Code` : 'Star Code'
+}
+
+function hotSwapStyles() {
+  const stamp = Date.now()
+  for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {
+    const href = link.getAttribute('href')
+    if (!href) continue
+    const clean = href.split('?')[0]
+    link.setAttribute('href', `${clean}?v=${stamp}`)
+  }
+}
+
+function mountDesktopChrome() {
+  if (!window.__STAR_DESKTOP__ || !window.__starDesktop) return
+  document.documentElement.classList.add('is-desktop')
+  applySidebarGlass()
+
+  // Seamless drag (after 4px threshold so double-click maximize never gets eaten)
+  // across both the sidebar header and custom topbar.
+  const bindDragRegion = (el) => {
+    if (!el) return
+    el.classList.add('drag-region')
+
+    el.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button, a, input, textarea, [contenteditable="true"], .capsule, .win-controls')) return
+      if (e.target.closest('.crumb-title') && state.route.type === 'thread') return
+      e.preventDefault()
+      window.__starDesktop.toggleMaximize()
+    })
+
+    el.addEventListener('mousedown', (e) => {
+      if (e.button !== 0 || e.detail > 1) return
+      if (e.target.closest('button, a, input, textarea, [contenteditable="true"], .capsule, .win-controls')) return
+      if (e.target.closest('.crumb-title') && state.route.type === 'thread') return
+
+      const sx = e.screenX
+      const sy = e.screenY
+      let started = false
+      const cleanup = () => {
+        window.removeEventListener('mousemove', onMove, true)
+        window.removeEventListener('mouseup', cleanup, true)
+        window.removeEventListener('blur', cleanup)
+      }
+      const onMove = (mv) => {
+        if (started) return
+        if (Math.hypot(mv.screenX - sx, mv.screenY - sy) >= 4) {
+          started = true
+          cleanup()
+          window.__starDesktop.drag()
+        }
+      }
+      window.addEventListener('mousemove', onMove, true)
+      window.addEventListener('mouseup', cleanup, true)
+      window.addEventListener('blur', cleanup)
+    })
+  }
+  bindDragRegion($id('topbar'))
+  bindDragRegion(document.querySelector('#sidebar .sb-head'))
+
+  // 8-direction invisible edge resize handles for the frameless desktop window.
+  const edges = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se']
+  const frame = document.createElement('div')
+  frame.className = 'win-resize-layer'
+  frame.setAttribute('aria-hidden', 'true')
+  for (const dir of edges) {
+    const h = document.createElement('div')
+    h.className = `win-resize win-resize-${dir}`
+    h.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      e.stopPropagation()
+      window.__starDesktop.resize(dir)
+    })
+    frame.appendChild(h)
+  }
+  document.body.appendChild(frame)
+}
+
+function mount() {
+  const sidebar = mountSidebar($id('sidebar'))
+  mountTopbar($id('topbar'))
+  mountDesktopChrome()
+  mountChat({
+    main: $id('main'),
+    scroller: $id('chat-scroll'),
+    column: $id('chat'),
+    heroSub: $id('hero-sub'),
+  })
+  mountComposer({ heroSlot: $id('hero-composer-slot'), dockSlot: $id('composer-dock') })
+  mountHubView($id('hub-view'))
+  mountInfoCard($id('info-card'))
+  mountDiffDrawer($id('diff-drawer'))
+  mountTerminalDrawer($id('terminal-drawer'))
+  mountSettings()
+  mountPalette()
+  mountContextMenu()
+  return { sidebar }
+}
+
+function bindKeys({ sidebar }) {
+  // Disable Windows/Chromium middle-click 360-degree autoscroll pan so vertical panes stay locked to up/down.
+  document.addEventListener('mousedown', (e) => {
+    if (e.button === 1) e.preventDefault()
+  }, true)
+
+  document.addEventListener('keydown', (e) => {
+    const mod = e.ctrlKey || e.metaKey
+    if (hasModal() && e.key !== 'Escape' && !(state.ui.palette && mod && e.key.toLowerCase() === 'k')) return
+
+    if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+      e.preventDefault()
+      closePopover()
+      setUI({ palette: !state.ui.palette })
+      return
+    }
+
+    if (mod && e.shiftKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault()
+      sidebar.focusSearch()
+      return
+    }
+
+    if (e.altKey && !mod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault()
+      if (e.key === 'ArrowLeft') goBack()
+      else goForward()
+      return
+    }
+
+    if (mod && !e.shiftKey && !e.altKey && (e.key === '`' || e.code === 'Backquote')) {
+      e.preventDefault()
+      setUI({ terminalDrawer: !state.ui.terminalDrawer })
+      return
+    }
+
+    if (e.key === 'Escape') {
+      if (hasContextMenu()) { e.preventDefault(); closeContextMenu(); return }
+      if (hasPopover()) { e.preventDefault(); closePopover(); return }
+      if (hasModal()) { e.preventDefault(); closeTopModal(); return }
+      if (state.ui.sidebarOpen) { setUI({ sidebarOpen: false }); return }
+      if (state.ui.infoCard) { setUI({ infoCard: false }); return }
+      if (state.ui.diffDrawer) { setUI({ diffDrawer: false }); return }
+    }
+  })
+}
+
+function bindSocket() {
+  let helloCount = 0
+  let offlineToastShown = false
+  let pendingReload = false
+
+  socket.onStatus((s) => {
+    setConnection(s)
+    if (s === 'offline' && state.booted && !offlineToastShown) {
+      offlineToastShown = true
+      toast('Lost connection to the Star Code daemon — reconnecting…', 'error', 5000)
+    }
+  })
+
+  socket.onEvent((ev) => {
+    if (ev.type === 'reload_ui') {
+      if (ev.css_only) {
+        hotSwapStyles()
+      } else if (isRunning()) {
+        pendingReload = true
+      } else {
+        location.reload()
+      }
+      return
+    }
+    applyServerEvent(ev)
+    if (pendingReload && (ev.type === 'run_finished' || ev.type === 'run_error')) {
+      pendingReload = false
+      setTimeout(() => location.reload(), 120)
+    }
+    if (ev.type === 'hello') {
+      helloCount++
+      if (helloCount > 1 || offlineToastShown) {
+        if (offlineToastShown) toast('Reconnected', 'ok', 2000)
+        offlineToastShown = false
+        // Resync the open thread after a reconnect.
+        if (state.route.type === 'thread' && state.activeThreadId) {
+          if (threadById(state.activeThreadId)) navigate(state.route, { push: false })
+          else onThreadGone(state.activeThreadId)
+        }
+      }
+      if (state.activeThreadId) socket.subscribeThread(state.activeThreadId)
+    }
+  })
+
+  on('thread:deleted', (id) => onThreadGone(id))
+  socket.connect()
+}
+
+async function boot() {
+  const refs = mount()
+  bindKeys(refs)
+
+  on('settings', applyMotion)
+  on('route', (r) => { writeHash(r); syncDocumentTitle() })
+  on('active', syncDocumentTitle)
+  on('active:summary', syncDocumentTitle)
+
+  bindSocket()
+
+  try {
+    const snap = await api.bootstrap()
+    if (!state.booted) applySnapshot(snap)
+  } catch (err) {
+    if (!state.booted) {
+      setConnection('offline')
+      toast('Star Code daemon is not reachable yet - retrying in the background', 'error', 5200)
+    }
+  }
+
+  applyMotion()
+  const initial = parseHash()
+  if (initial && initial.type === 'thread' && (!state.booted || threadById(initial.id))) {
+    navigate(initial)
+  } else {
+    navigate(initial && initial.type !== 'thread' ? initial : { type: 'new', projectId: null })
+  }
+
+  // If boot failed, keep retrying the snapshot until the daemon comes up.
+  if (!state.booted) {
+    const retry = async () => {
+      if (state.booted) return
+      try {
+        const snapshot = await api.bootstrap()
+        if (state.booted) return
+        applySnapshot(snapshot)
+        if (state.route.type === 'thread') navigate(state.route, { push: false })
+      } catch { setTimeout(retry, 4000) }
+    }
+    setTimeout(retry, 4000)
+  }
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot)
+else boot()

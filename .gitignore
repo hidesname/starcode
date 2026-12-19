@@ -1,0 +1,14 @@
+target/
+.star-data/
+.star-toolchain/
+/Star Code.exe
+/New project/
+*.db
+*.db-shm
+*.db-wal
+*.token
+*.log
+.env
+.env.*
+.DS_Store
+Thumbs.db
