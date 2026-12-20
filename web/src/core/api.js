@@ -49,6 +49,7 @@ export const api = {
   clearOwnerConfig: () => request('DELETE', '/api/owner/config'),
   ownerStats: (skipGithub = false) => request('GET', skipGithub ? '/api/owner/stats?skipGithub=1' : '/api/owner/stats'),
   subagentTranscript: (conversationId) => request('GET', `/api/subagents/${enc(conversationId)}`),
+  quotas: (force = false) => request('GET', force ? '/api/quotas?force=1' : '/api/quotas'),
   usage: (range = 'all') => request('GET', `/api/usage?range=${enc(range)}`),
 
   // Projects

@@ -843,6 +843,13 @@ async fn execute_turn_task(
     });
     drop(runs);
 
+    // Gently refresh live provider quotas after a completed turn so the Info Card stays current.
+    let q_state = state.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        q_state.refresh_provider_quotas(true).await;
+    });
+
     // Drain the next queued follow-up message on this thread if any exist.
     if let Some(mut next) = state.pop_next_queued_turn(&thread_id) {
         next.req.queue_if_running = false;

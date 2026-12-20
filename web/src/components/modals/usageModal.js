@@ -5,8 +5,35 @@
 import { api } from '../../core/api.js'
 import { icon, esc, el, fmtNum, fmtTps, relTime } from '../../core/util.js'
 import { openModal } from './modal.js'
-import { modelLogoHtml, providerLogoHtml } from '../../lib/modelLogos.js'
+import { modelLogoHtml, providerLogoHtml, resolveModelLogo, resolveProviderLogo } from '../../lib/modelLogos.js'
 import { maskEmailsHtml, cleanAccountText, handleEmailBlurClick } from './authFlowModal.js'
+
+const USAGE_GROUP_LOGOS = [
+  [/\bgemini\b/i, 'gemini', 'Gemini'],
+  [/\bclaude\b/i, 'claude', 'Claude'],
+  [/\b(gpt|openai|chatgpt|o1|o3|o4)\b/i, 'openai', 'GPT / OpenAI'],
+  [/\bcodex\b/i, 'codex', 'Codex'],
+  [/\bdeepseek\b/i, 'deepseek', 'DeepSeek'],
+  [/\bgrok\b/i, 'grok', 'Grok'],
+  [/\bantigravity\b/i, 'antigravity', 'Antigravity'],
+]
+
+function usageGroupLogosHtml(groupName, providerLike) {
+  const hits = []
+  const seen = new Set()
+  for (const [re, key, alt] of USAGE_GROUP_LOGOS) {
+    if (re.test(String(groupName || '')) && !seen.has(key)) {
+      seen.add(key)
+      hits.push({ key, alt })
+    }
+  }
+  if (!hits.length) {
+    const fb = resolveModelLogo(groupName, groupName, providerLike) || resolveProviderLogo(providerLike)
+    if (fb) hits.push(fb)
+  }
+  if (!hits.length) return ''
+  return `<span class="ic-q-logos">${hits.slice(0, 2).map((h) => `<img class="brand-logo brand-logo-xs" src="/assets/models/${esc(h.key)}.svg" alt="" title="${esc(h.alt)}" decoding="async" />`).join('')}</span>`
+}
 
 export const USAGE_ICON = `<svg class="ti" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19v-5"/><path d="M12 19V9"/><path d="M19 19V5"/></svg>`
 
@@ -99,7 +126,7 @@ export function openUsageModal() {
             ? `<div class="usage-note">No active quota limits reported.</div>`
             : [...grouped.entries()].map(([groupName, rows]) => `
               <div class="quota-group">
-                <div class="quota-group-name">${esc(groupName)}</div>
+                <div class="quota-group-name" style="display:flex;align-items:center;gap:6px">${usageGroupLogosHtml(groupName, { kind: q.kind, name: q.providerName, id: q.providerId })}<span>${esc(groupName)}</span></div>
                 ${rows.map((r) => {
                   const pct = Math.max(0, Math.min(100, Number(r.remainingPercent) || 0))
                   const reset = fmtReset(r.resetAt)

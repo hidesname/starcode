@@ -20,6 +20,7 @@ export const state = {
   projects: [],
   threads: [], // ThreadSummary[]
   providers: [], // ProviderView[]
+  quotas: [], // ProviderQuotaSnapshot[]
   sshHosts: [], // SshHostView[]
   trustedWorkspaces: [], // normalized trusted paths
   settings: null, // AppSettings
@@ -247,6 +248,7 @@ export function applySnapshot(snap) {
   state.projects = snap.projects || []
   state.threads = snap.threads || []
   state.providers = snap.providers || []
+  if (Array.isArray(snap.quotas)) state.quotas = snap.quotas
   state.sshHosts = snap.sshHosts || []
   state.trustedWorkspaces = snap.trustedWorkspaces || []
   state.settings = snap.settings || state.settings
@@ -260,6 +262,7 @@ export function applySnapshot(snap) {
   emit('projects')
   emit('threads')
   emit('providers')
+  emit('quotas', state.quotas)
   emit('sshHosts')
   emit('trust')
   emit('settings')
@@ -309,6 +312,11 @@ export function applyServerEvent(ev) {
         if (p.activeAuthSession) state.authFlows[p.id] = p.activeAuthSession
       }
       emit('providers')
+      break
+
+    case 'quotas_updated':
+      state.quotas = ev.quotas || []
+      emit('quotas', state.quotas)
       break
 
     case 'auth_flow_updated':

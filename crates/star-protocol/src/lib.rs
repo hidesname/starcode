@@ -1051,6 +1051,8 @@ pub struct BootstrapSnapshot {
     pub trusted_workspaces: Vec<String>,
     #[serde(default)]
     pub available_update: Option<UpdateCheckResult>,
+    #[serde(default)]
+    pub quotas: Vec<ProviderQuotaSnapshot>,
 }
 
 /// Real-time events streamed from the Rust daemon to connected clients over `/ws`.
@@ -1068,6 +1070,9 @@ pub enum ServerEvent {
     },
     ProvidersUpdated {
         providers: Vec<ProviderView>,
+    },
+    QuotasUpdated {
+        quotas: Vec<ProviderQuotaSnapshot>,
     },
     AuthFlowUpdated {
         session: AuthFlowSessionView,

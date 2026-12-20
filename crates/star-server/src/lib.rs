@@ -238,10 +238,18 @@ pub async fn start_server(opts: ServerOptions) -> anyhow::Result<RunningServer> 
         }
     });
 
-    // Non-blocking startup auth check for installed subscription CLIs (Antigravity, Claude, Codex).
+    // Non-blocking startup auth check + initial live Plan Quota fetch, followed by a
+    // lightweight 90s refresh loop so the Info Card and Usage dialog stay fresh automatically.
     let auth_state = state.clone();
     tokio::spawn(async move {
         auth_state.refresh_all_provider_auth().await;
+        auth_state.refresh_provider_quotas(true).await;
+        let mut interval = tokio::time::interval(Duration::from_secs(90));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            auth_state.refresh_provider_quotas(false).await;
+        }
     });
 
     // Non-blocking startup sync of enabled external MCP connectors into the live client pool.

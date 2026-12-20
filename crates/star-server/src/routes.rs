@@ -53,6 +53,7 @@ pub fn api_router() -> Router<AppState> {
         )
         .route("/owner/stats", get(get_owner_stats))
         .route("/subagents/{conversation_id}", get(get_subagent_transcript))
+        .route("/quotas", get(get_quotas))
         .route("/usage", get(get_usage))
         .route("/projects", get(list_projects).post(create_project))
         .route(
@@ -166,6 +167,22 @@ struct UsageQuery {
     range: Option<String>,
 }
 
+#[derive(Debug, Deserialize, Default)]
+struct QuotaQuery {
+    force: Option<String>,
+}
+
+async fn get_quotas(
+    State(state): State<AppState>,
+    Query(query): Query<QuotaQuery>,
+) -> Result<Json<Vec<star_protocol::ProviderQuotaSnapshot>>, ApiError> {
+    let force = query
+        .force
+        .as_deref()
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    Ok(Json(state.refresh_provider_quotas(force).await))
+}
+
 async fn get_usage(
     State(state): State<AppState>,
     Query(query): Query<UsageQuery>,
@@ -195,38 +212,7 @@ async fn get_usage(
         Some(tps_values.iter().sum::<f64>() / tps_values.len() as f64)
     };
 
-    // Fetch live subscription quotas concurrently for enabled CLI providers that expose them.
-    let configs = state.store.list_providers()?;
-    let auth_snap = state
-        .provider_auth
-        .lock()
-        .map(|m| m.clone())
-        .unwrap_or_default();
-    let mut tasks = Vec::new();
-    for cfg in configs {
-        if !cfg.enabled {
-            continue;
-        }
-        let account = auth_snap.get(&cfg.id).and_then(|a| a.account.clone());
-        tasks.push(tokio::spawn(async move {
-            ProviderRunner::fetch_provider_quota(&cfg, account).await
-        }));
-    }
-
-    let mut quotas = Vec::new();
-    let mut updated_any_quota = false;
-    for t in tasks {
-        if let Ok(Some(snap)) = t.await {
-            if let Some(min_pct) = snap.items.iter().map(|i| i.remaining_percent).min() {
-                state.set_provider_quota(&snap.provider_id, min_pct);
-                updated_any_quota = true;
-            }
-            quotas.push(snap);
-        }
-    }
-    if updated_any_quota {
-        state.broadcast_providers();
-    }
+    let quotas = state.refresh_provider_quotas(true).await;
 
     Ok(Json(UsageSummary {
         range: range.to_string(),

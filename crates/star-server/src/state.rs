@@ -2,9 +2,9 @@ use crate::auth_manager::AuthFlowManager;
 use async_trait::async_trait;
 use star_protocol::{
     ApprovalId, ApprovalRequest, ApprovalState, AuthMethodKind, BillingSource, BootstrapSnapshot,
-    ChatMessage, ProviderAccountView, ProviderAuthState, ProviderId, ProviderView,
-    QueuedMessageView, SendMessageRequest, ServerEvent, ThreadId, ThreadStatus, TodoItem,
-    UpdateCheckResult,
+    ChatMessage, ProviderAccountView, ProviderAuthState, ProviderId, ProviderQuotaSnapshot,
+    ProviderView, QueuedMessageView, SendMessageRequest, ServerEvent, ThreadId, ThreadStatus,
+    TodoItem, UpdateCheckResult,
 };
 use star_providers::auth::oauth::{is_token_expired, needs_token_refresh, refresh_oauth_token};
 use star_providers::auth::registry::is_github_models;
@@ -16,8 +16,9 @@ use star_store::StarStore;
 use star_workspace::TelemetryMonitor;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tokio::sync::{broadcast, oneshot, watch};
 
 static LOGIN_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -55,6 +56,9 @@ pub struct AppState {
     pub pending_approvals: Arc<Mutex<HashMap<ApprovalId, oneshot::Sender<bool>>>>,
     pub provider_auth: Arc<Mutex<HashMap<ProviderId, ProviderAuthInfo>>>,
     pub provider_quotas: Arc<Mutex<HashMap<ProviderId, u8>>>,
+    pub quota_snapshots: Arc<Mutex<Vec<ProviderQuotaSnapshot>>>,
+    pub quota_last_refresh: Arc<Mutex<Option<Instant>>>,
+    pub quota_refreshing: Arc<AtomicBool>,
     pub active_logins: Arc<Mutex<HashMap<ProviderId, (u64, watch::Sender<bool>)>>>,
     pub auth_flows: AuthFlowManager,
     pub server_origin: Arc<Mutex<String>>,
@@ -115,6 +119,9 @@ impl AppState {
             pending_approvals: Arc::new(Mutex::new(HashMap::new())),
             provider_auth: Arc::new(Mutex::new(HashMap::new())),
             provider_quotas: Arc::new(Mutex::new(HashMap::new())),
+            quota_snapshots: Arc::new(Mutex::new(Vec::new())),
+            quota_last_refresh: Arc::new(Mutex::new(None)),
+            quota_refreshing: Arc::new(AtomicBool::new(false)),
             active_logins: Arc::new(Mutex::new(HashMap::new())),
             auth_flows: AuthFlowManager::new(),
             server_origin: Arc::new(Mutex::new("http://127.0.0.1:7410".into())),
@@ -347,6 +354,107 @@ impl AppState {
         }
     }
 
+    pub fn cached_quotas(&self) -> Vec<ProviderQuotaSnapshot> {
+        self.quota_snapshots
+            .lock()
+            .map(|v| v.clone())
+            .unwrap_or_default()
+    }
+
+    /// Single-flight cached live quota refresh across enabled providers.
+    /// Avoids duplicate CLI probes and broadcasts `QuotasUpdated` whenever values change.
+    pub async fn refresh_provider_quotas(&self, force: bool) -> Vec<ProviderQuotaSnapshot> {
+        if !force {
+            let fresh = self
+                .quota_last_refresh
+                .lock()
+                .ok()
+                .and_then(|g| *g)
+                .is_some_and(|t| t.elapsed().as_secs() < 30);
+            if fresh {
+                let cached = self.cached_quotas();
+                if !cached.is_empty() {
+                    return cached;
+                }
+            }
+        }
+        if self
+            .quota_refreshing
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return self.cached_quotas();
+        }
+        struct ResetFlag(Arc<AtomicBool>);
+        impl Drop for ResetFlag {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        let _guard = ResetFlag(self.quota_refreshing.clone());
+
+        let Ok(configs) = self.store.list_providers() else {
+            return self.cached_quotas();
+        };
+        let auth_snap = self
+            .provider_auth
+            .lock()
+            .map(|m| m.clone())
+            .unwrap_or_default();
+        let mut tasks = Vec::new();
+        for (idx, cfg) in configs.into_iter().enumerate() {
+            if !cfg.enabled {
+                continue;
+            }
+            let account = auth_snap.get(&cfg.id).and_then(|a| a.account.clone());
+            tasks.push(tokio::spawn(async move {
+                (idx, ProviderRunner::fetch_provider_quota(&cfg, account).await)
+            }));
+        }
+
+        let mut indexed = Vec::new();
+        for t in tasks {
+            if let Ok((idx, Some(snap))) = t.await {
+                indexed.push((idx, snap));
+            }
+        }
+        indexed.sort_by_key(|(idx, _)| *idx);
+        let quotas: Vec<ProviderQuotaSnapshot> = indexed.into_iter().map(|(_, s)| s).collect();
+
+        let mut updated_min = false;
+        for snap in &quotas {
+            if let Some(min_pct) = snap.items.iter().map(|i| i.remaining_percent).min() {
+                let prev = self
+                    .provider_quotas
+                    .lock()
+                    .ok()
+                    .and_then(|m| m.get(&snap.provider_id).copied());
+                if prev != Some(min_pct) {
+                    self.set_provider_quota(&snap.provider_id, min_pct);
+                    updated_min = true;
+                }
+            }
+        }
+
+        let prev_json = serde_json::to_string(&self.cached_quotas()).unwrap_or_default();
+        let next_json = serde_json::to_string(&quotas).unwrap_or_default();
+        if let Ok(mut slot) = self.quota_snapshots.lock() {
+            *slot = quotas.clone();
+        }
+        if let Ok(mut ts) = self.quota_last_refresh.lock() {
+            *ts = Some(Instant::now());
+        }
+        if prev_json != next_json {
+            self.broadcast(ServerEvent::QuotasUpdated {
+                quotas: quotas.clone(),
+            });
+        }
+        if updated_min {
+            self.broadcast_providers();
+        }
+        quotas
+    }
+
     pub fn broadcast_providers(&self) {
         if let Ok(providers) = self.provider_views() {
             self.broadcast(ServerEvent::ProvidersUpdated { providers });
@@ -513,6 +621,7 @@ impl AppState {
             ssh_hosts: self.store.list_ssh_host_views()?,
             trusted_workspaces: self.store.list_trusted_workspaces()?,
             available_update: self.latest_update().filter(|u| u.update_available),
+            quotas: self.cached_quotas(),
         })
     }
 
