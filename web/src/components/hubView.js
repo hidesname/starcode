@@ -4,7 +4,10 @@
 import { api } from '../core/api.js'
 import { state, on, projectById, setUI, emit } from '../core/store.js'
 import { openThread, draftInNewThread, openExplorer } from '../core/actions.js'
-import { icon, esc, relTime, toast, openDropdown, armed } from '../core/util.js'
+import { icon, esc, toast, openDropdown, armed } from '../core/util.js'
+import {
+  t, tp, bidi, fmtRelTime, fmtNumber, fmtDuration, getResolvedLocale,
+} from '../core/i18n.js'
 import { projectTileHtml, isImageProjectIcon } from '../lib/projectIcon.js'
 import { getTerminalController } from './terminal.js'
 
@@ -18,12 +21,12 @@ export const HUB_ICONS = {
 }
 
 export const HUB_ITEMS = [
-  { id: 'prs', label: 'Pull requests', subtitle: 'Inspect active branches, open GitHub pull requests, and trigger AI code reviews.' },
-  { id: 'scheduled', label: 'Scheduled', subtitle: 'Automate recurring agent runs across your projects on an interval.' },
-  { id: 'ideas', label: 'Ideas', subtitle: 'Capture quick backlog notes and launch them straight into a coding thread.' },
-  { id: 'skills', label: 'Skills', subtitle: 'Browse discovered SKILL.md playbooks or create reusable custom skills.' },
-  { id: 'connectors', label: 'Connectors', subtitle: 'Configure MCP servers and inspect tools connected from Claude, Codex, and Antigravity.' },
-  { id: 'ssh', label: 'SSH', subtitle: 'Connect to remote servers, open interactive SSH terminals, install packages, and let AI agents manage hosts directly.' },
+  { id: 'prs', labelKey: 'hub.prs.title', subtitleKey: 'hub.prs.subtitle', get label() { return t(this.labelKey) }, get subtitle() { return t(this.subtitleKey) } },
+  { id: 'scheduled', labelKey: 'hub.scheduled.title', subtitleKey: 'hub.scheduled.subtitle', get label() { return t(this.labelKey) }, get subtitle() { return t(this.subtitleKey) } },
+  { id: 'ideas', labelKey: 'hub.ideas.title', subtitleKey: 'hub.ideas.subtitle', get label() { return t(this.labelKey) }, get subtitle() { return t(this.subtitleKey) } },
+  { id: 'skills', labelKey: 'hub.skills.title', subtitleKey: 'hub.skills.subtitle', get label() { return t(this.labelKey) }, get subtitle() { return t(this.subtitleKey) } },
+  { id: 'connectors', labelKey: 'hub.connectors.title', subtitleKey: 'hub.connectors.subtitle', get label() { return t(this.labelKey) }, get subtitle() { return t(this.subtitleKey) } },
+  { id: 'ssh', labelKey: 'hub.ssh.title', subtitleKey: 'hub.ssh.subtitle', get label() { return t(this.labelKey) }, get subtitle() { return t(this.subtitleKey) } },
 ]
 
 const SSH_INSTALL_PRESETS = [
@@ -40,14 +43,14 @@ const SSH_INSTALL_PRESETS = [
   { label: 'Bun', pkgs: ['bun'] },
   { label: 'uv', pkgs: ['uv'] },
   { label: 'Tailscale', pkgs: ['tailscale'] },
-  { label: 'UFW Firewall', pkgs: ['ufw'] },
+  { labelKey: 'hub.ssh.preset.ufwFirewall', get label() { return t(this.labelKey) }, pkgs: ['ufw'] },
   { label: 'Fail2Ban', pkgs: ['fail2ban'] },
   { label: 'Certbot SSL', pkgs: ['certbot'] },
   { label: 'Redis', pkgs: ['redis-server'] },
   { label: 'PostgreSQL', pkgs: ['postgresql'] },
   { label: 'jq & ripgrep', pkgs: ['jq', 'ripgrep', 'fd', 'bat'] },
   { label: 'ncdu & tree', pkgs: ['ncdu', 'tree', 'lsof', 'unzip'] },
-  { label: 'Build Tools', pkgs: ['build-essential'] },
+  { labelKey: 'hub.ssh.preset.buildTools', get label() { return t(this.labelKey) }, pkgs: ['build-essential'] },
   { label: 'Lazygit', pkgs: ['lazygit'] },
   { label: 'Speedtest', pkgs: ['speedtest-cli'] },
 ]
@@ -55,73 +58,117 @@ const SSH_INSTALL_PRESETS = [
 export const HUB_META = Object.fromEntries(HUB_ITEMS.map((item) => [item.id, item]))
 
 const SCHEDULE_PRESETS = [
-  { minutes: 15, label: 'Every 15m' },
-  { minutes: 60, label: 'Hourly' },
-  { minutes: 360, label: 'Every 6h' },
-  { minutes: 1440, label: 'Daily' },
-  { minutes: 10080, label: 'Weekly' },
+  { minutes: 15, labelKey: 'hub.scheduled.cadence.every15m', canonicalLabel: 'Every 15m', get label() { return t(this.labelKey) } },
+  { minutes: 60, labelKey: 'hub.scheduled.cadence.hourly', canonicalLabel: 'Hourly', get label() { return t(this.labelKey) } },
+  { minutes: 360, labelKey: 'hub.scheduled.cadence.every6h', canonicalLabel: 'Every 6h', get label() { return t(this.labelKey) } },
+  { minutes: 1440, labelKey: 'hub.scheduled.cadence.daily', canonicalLabel: 'Daily', get label() { return t(this.labelKey) } },
+  { minutes: 10080, labelKey: 'hub.scheduled.cadence.weekly', canonicalLabel: 'Weekly', get label() { return t(this.labelKey) } },
 ]
+
+function cadenceDisplay(minutes, fallbackLabel = '') {
+  const m = Number(minutes)
+  const preset = SCHEDULE_PRESETS.find((p) => p.minutes === m)
+  if (preset) return t(preset.labelKey)
+  if (Number.isFinite(m) && m > 0) return tp('hub.scheduled.cadence.everyMinutes', m)
+  return fallbackLabel || ''
+}
 
 const SCHEDULE_TEMPLATES = [
   {
-    name: 'Daily repo health check',
+    nameKey: 'hub.scheduled.template.healthCheck.name',
+    promptKey: 'hub.scheduled.template.healthCheck.prompt',
     intervalMinutes: 1440,
-    scheduleLabel: 'Daily',
-    prompt: 'Check git status, run the project test suite, and summarize any failing checks or uncommitted changes.',
+    canonicalScheduleLabel: 'Daily',
   },
   {
-    name: 'Dependency & security audit',
+    nameKey: 'hub.scheduled.template.depAudit.name',
+    promptKey: 'hub.scheduled.template.depAudit.prompt',
     intervalMinutes: 10080,
-    scheduleLabel: 'Weekly',
-    prompt: 'Inspect project dependencies for outdated or vulnerable packages and propose safe upgrades.',
+    canonicalScheduleLabel: 'Weekly',
   },
   {
-    name: 'Summarize recent commits',
+    nameKey: 'hub.scheduled.template.commitSummary.name',
+    promptKey: 'hub.scheduled.template.commitSummary.prompt',
     intervalMinutes: 1440,
-    scheduleLabel: 'Daily',
-    prompt: 'Review git log from the last 24 hours and write a concise changelog of key updates and follow-ups.',
+    canonicalScheduleLabel: 'Daily',
   },
 ]
 
 const IDEA_TAGS = ['Feature', 'Bug', 'Refactor', 'Research', 'Polish']
 
+const IDEA_TAG_KEYS = {
+  Feature: 'hub.ideas.tag.feature',
+  Bug: 'hub.ideas.tag.bug',
+  Refactor: 'hub.ideas.tag.refactor',
+  Research: 'hub.ideas.tag.research',
+  Polish: 'hub.ideas.tag.polish',
+}
+
+function ideaTagLabel(tag) {
+  const key = IDEA_TAG_KEYS[tag]
+  return key ? t(key) : String(tag || '')
+}
+
 const CONNECTOR_PRESETS = [
-  { name: 'GitHub', transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'], description: 'Issues, pull requests, branches, and repository search.' },
-  { name: 'Context7', transport: 'stdio', command: 'npx', args: ['-y', '@upstash/context7-mcp'], description: 'Up-to-date framework and library documentation.' },
-  { name: 'Playwright', transport: 'stdio', command: 'npx', args: ['-y', '@playwright/mcp@latest'], description: 'Headless browser automation and visual verification.' },
-  { name: 'Filesystem', transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '.'], description: 'Scoped file tree and document operations.' },
-  { name: 'Postgres', transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-postgres'], description: 'Read-only SQL schema inspection and queries.' },
-  { name: 'Linear', transport: 'http', url: 'https://mcp.linear.app/sse', description: 'Issues, cycles, and roadmap sync via Linear MCP.' },
-  { name: 'Notion', transport: 'http', url: 'https://mcp.notion.com/mcp', description: 'Search specs, docs, and project wikis in Notion.' },
+  { name: 'GitHub', transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'], descKey: 'hub.connectors.preset.github.desc', get description() { return t(this.descKey) } },
+  { name: 'Context7', transport: 'stdio', command: 'npx', args: ['-y', '@upstash/context7-mcp'], descKey: 'hub.connectors.preset.context7.desc', get description() { return t(this.descKey) } },
+  { name: 'Playwright', transport: 'stdio', command: 'npx', args: ['-y', '@playwright/mcp@latest'], descKey: 'hub.connectors.preset.playwright.desc', get description() { return t(this.descKey) } },
+  { name: 'Filesystem', transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', '.'], descKey: 'hub.connectors.preset.filesystem.desc', get description() { return t(this.descKey) } },
+  { name: 'Postgres', transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-postgres'], descKey: 'hub.connectors.preset.postgres.desc', get description() { return t(this.descKey) } },
+  { name: 'Linear', transport: 'http', url: 'https://mcp.linear.app/sse', descKey: 'hub.connectors.preset.linear.desc', get description() { return t(this.descKey) } },
+  { name: 'Notion', transport: 'http', url: 'https://mcp.notion.com/mcp', descKey: 'hub.connectors.preset.notion.desc', get description() { return t(this.descKey) } },
 ]
 
-function projectLabel(id, emptyLabel = 'No project') {
+function foldSearch(str) {
+  return String(str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase(getResolvedLocale())
+}
+
+function projectLabel(id, emptyLabel = t('hub.project.none')) {
   if (!id) return emptyLabel
   return projectById(id)?.name || emptyLabel
 }
 
-function projectDropdownItems(emptyLabel = 'No project', suffix = '') {
+function projectDropdownItems(emptyLabel = t('hub.project.none'), suffix = '') {
   return [
     { value: '', label: emptyLabel },
     ...state.projects.map((p) => ({
       value: p.id,
-      label: suffix ? `${p.name} ${suffix}` : p.name,
+      label: suffix ? t('hub.project.withSuffix', { name: p.name, suffix }) : p.name,
       sub: p.path || undefined,
     })),
   ]
 }
 
+function prStateLabel(pr) {
+  if (pr.isDraft) return t('hub.prs.state.draft')
+  const raw = String(pr.state || '').toUpperCase()
+  if (raw === 'OPEN') return t('hub.prs.state.open')
+  if (raw === 'CLOSED') return t('hub.prs.state.closed')
+  if (raw === 'MERGED') return t('hub.prs.state.merged')
+  return pr.state || ''
+}
+
+function prReviewLabel(decision) {
+  const raw = String(decision || '').toUpperCase()
+  if (raw === 'APPROVED') return t('hub.prs.review.approved')
+  if (raw === 'CHANGES_REQUESTED') return t('hub.prs.review.changesRequested')
+  if (raw === 'REVIEW_REQUIRED') return t('hub.prs.review.reviewRequired')
+  return String(decision || '').replace(/_/g, ' ').toLowerCase()
+}
+
+function skillScopeLabel(scope) {
+  if (scope === 'custom') return t('hub.skills.scope.custom')
+  if (scope === 'project') return t('hub.skills.scope.project')
+  if (scope === 'global') return t('hub.skills.scope.global')
+  return String(scope || '')
+}
+
 function fmtDue(iso) {
-  if (!iso) return 'Paused'
+  if (!iso) return t('hub.scheduled.paused')
   const ts = Date.parse(iso)
   if (Number.isNaN(ts)) return iso
-  const diff = ts - Date.now()
-  if (diff <= 0) return 'Due soon'
-  const mins = Math.round(diff / 60000)
-  if (mins < 60) return `in ${mins}m`
-  const hrs = Math.round(mins / 60)
-  if (hrs < 48) return `in ${hrs}h`
-  return `in ${Math.round(hrs / 24)}d`
+  if (ts <= Date.now()) return t('hub.scheduled.dueSoon')
+  return fmtRelTime(ts)
 }
 
 function parentDirOf(filePath) {
@@ -179,7 +226,7 @@ export function mountHubView(root) {
       }
       bucket.loaded = true
     } catch (err) {
-      toast(`Could not load ${HUB_META[hub]?.label || hub}: ${err.message}`, 'error')
+      toast(t('hub.toast.loadFailed', { section: HUB_META[hub]?.label || hub, error: bidi(err.message) }), 'error')
     } finally {
       bucket.loading = false
       if (currentHub() === hub) render()
@@ -211,7 +258,7 @@ export function mountHubView(root) {
 
     const filterHtml = bucket.items.length > 1 ? `
       <div class="hub-filter-bar">
-        <button type="button" class="hub-pill${filter === 'all' ? ' active' : ''}" data-act="pr-filter" data-val="all">All projects (${bucket.items.length})</button>
+        <button type="button" class="hub-pill${filter === 'all' ? ' active' : ''}" data-act="pr-filter" data-val="all">${esc(t('hub.prs.filterAll', { count: fmtNumber(bucket.items.length) }))}</button>
         ${bucket.items.map((r) => `
           <button type="button" class="hub-pill${filter === r.projectId ? ' active' : ''}" data-act="pr-filter" data-val="${esc(r.projectId)}">${esc(r.projectName)}</button>
         `).join('')}
@@ -219,13 +266,13 @@ export function mountHubView(root) {
 
     let body = ''
     if (bucket.loading && !bucket.loaded) {
-      body = `<div class="hub-empty"><span class="shimmer-text">Scanning Git repositories and pull requests…</span></div>`
+      body = `<div class="hub-empty"><span class="shimmer-text">${esc(t('hub.prs.loading'))}</span></div>`
     } else if (!repos.length) {
       body = `
         <div class="hub-empty-card">
           <div class="hub-empty-icon">${HUB_ICONS.prs}</div>
-          <div class="hub-empty-title">No projects connected yet</div>
-          <p class="hub-empty-sub">Add a local Git repository from the sidebar to inspect branches, review diffs with AI, and track pull requests.</p>
+          <div class="hub-empty-title">${esc(t('hub.prs.empty.title'))}</div>
+          <p class="hub-empty-sub">${esc(t('hub.prs.empty.body'))}</p>
         </div>`
     } else {
       body = repos.map((repo) => {
@@ -243,20 +290,20 @@ export function mountHubView(root) {
                 <div class="hub-pr-row">
                   <div class="hub-pr-main">
                     <div class="hub-pr-title-row">
-                      <span class="hub-pr-num">#${pr.number}</span>
-                      <span class="hub-pr-title">${esc(pr.title)}</span>
-                      <span class="badge ${pr.isDraft ? '' : 'ok'}">${pr.isDraft ? 'Draft' : esc(pr.state)}</span>
-                      ${pr.reviewDecision ? `<span class="badge">${esc(pr.reviewDecision.replace(/_/g, ' ').toLowerCase())}</span>` : ''}
+                      <span class="hub-pr-num" dir="ltr">${esc(t('hub.prs.number', { number: pr.number }))}</span>
+                      <span class="hub-pr-title" dir="auto">${esc(pr.title)}</span>
+                      <span class="badge ${pr.isDraft ? '' : 'ok'}">${esc(prStateLabel(pr))}</span>
+                      ${pr.reviewDecision ? `<span class="badge">${esc(prReviewLabel(pr.reviewDecision))}</span>` : ''}
                     </div>
                     <div class="hub-meta-line">
-                      ${pr.branch ? `<span class="hub-mono-tag">${icon('git-branch', 'ti-xs')} ${esc(pr.branch)}</span>` : ''}
-                      ${pr.author ? `<span>by ${esc(pr.author)}</span>` : ''}
-                      ${pr.updatedAt ? `<span>updated ${relTime(pr.updatedAt)}</span>` : ''}
+                      ${pr.branch ? `<span class="hub-mono-tag" dir="ltr">${icon('git-branch', 'ti-xs')} ${esc(pr.branch)}</span>` : ''}
+                      ${pr.author ? `<span>${esc(t('hub.prs.byAuthor', { author: bidi(pr.author) }))}</span>` : ''}
+                      ${pr.updatedAt ? `<span>${esc(t('hub.prs.updated', { time: fmtRelTime(pr.updatedAt, { short: true }) }))}</span>` : ''}
                     </div>
                   </div>
                   <div class="hub-row-actions">
-                    <button type="button" class="btn sm btn-ghost" data-act="pr-review-item" data-pid="${esc(repo.projectId)}" data-num="${pr.number}" data-title="${esc(pr.title)}" data-branch="${esc(pr.branch || '')}">Review with AI</button>
-                    ${pr.url ? `<a class="btn sm btn-ghost" href="${esc(pr.url)}" target="_blank" rel="noopener noreferrer">Open</a>` : ''}
+                    <button type="button" class="btn sm btn-ghost" data-act="pr-review-item" data-pid="${esc(repo.projectId)}" data-num="${pr.number}" data-title="${esc(pr.title)}" data-branch="${esc(pr.branch || '')}">${esc(t('hub.prs.reviewWithAi'))}</button>
+                    ${pr.url ? `<a class="btn sm btn-ghost" href="${esc(pr.url)}" target="_blank" rel="noopener noreferrer">${esc(t('ctx.link.open'))}</a>` : ''}
                   </div>
                 </div>
               `).join('')}
@@ -264,7 +311,7 @@ export function mountHubView(root) {
           : `<div class="hub-quiet-note">
               ${repo.note
                 ? esc(repo.note)
-                : (repo.isGitRepo ? 'No open pull requests found for this repository.' : 'Initialize Git in this folder to track branches and pull requests.')}
+                : esc(repo.isGitRepo ? t('hub.prs.noOpenPrs') : t('hub.prs.notGitRepo'))}
             </div>`
 
         return `
@@ -273,19 +320,19 @@ export function mountHubView(root) {
               <div class="hub-card-id">
                 <span class="proj-tile${hasImg ? ' has-img' : ''}">${tile}</span>
                 <div class="min-w-0">
-                  <div class="hub-card-title">${esc(repo.projectName)}</div>
+                  <div class="hub-card-title" dir="auto">${esc(repo.projectName)}</div>
                   <div class="hub-meta-line">
-                    <span class="hub-mono-tag">${icon('git-branch', 'ti-xs')} ${esc(repo.branch)}</span>
-                    <span class="badge ${repo.changedFiles > 0 ? 'warn' : 'ok'}">${repo.changedFiles > 0 ? `${repo.changedFiles} changed` : 'Clean tree'}</span>
-                    ${repo.remoteUrl ? `<span class="truncate muted">${esc(repo.remoteUrl.replace(/^https?:\/\//, ''))}</span>` : ''}
+                    <span class="hub-mono-tag" dir="ltr">${icon('git-branch', 'ti-xs')} ${esc(repo.branch)}</span>
+                    <span class="badge ${repo.changedFiles > 0 ? 'warn' : 'ok'}">${esc(repo.changedFiles > 0 ? tp('hub.prs.changedFiles', repo.changedFiles) : t('hub.prs.cleanTree'))}</span>
+                    ${repo.remoteUrl ? `<span class="truncate muted" dir="ltr">${esc(repo.remoteUrl.replace(/^https?:\/\//, ''))}</span>` : ''}
                   </div>
                 </div>
               </div>
               <div class="hub-row-actions">
-                ${repo.isGitRepo ? `<button type="button" class="btn sm btn-light" data-act="pr-review-branch" data-pid="${esc(repo.projectId)}" data-branch="${esc(repo.branch)}">Review branch</button>` : ''}
-                ${compareUrl ? `<a class="btn sm btn-ghost" href="${esc(compareUrl)}" target="_blank" rel="noopener noreferrer">Create PR</a>` : ''}
+                ${repo.isGitRepo ? `<button type="button" class="btn sm btn-light" data-act="pr-review-branch" data-pid="${esc(repo.projectId)}" data-branch="${esc(repo.branch)}">${esc(t('hub.prs.reviewBranch'))}</button>` : ''}
+                ${compareUrl ? `<a class="btn sm btn-ghost" href="${esc(compareUrl)}" target="_blank" rel="noopener noreferrer">${esc(t('hub.prs.createPr'))}</a>` : ''}
                 ${pullsUrl ? `<a class="btn sm btn-ghost" href="${esc(pullsUrl)}" target="_blank" rel="noopener noreferrer">GitHub</a>` : ''}
-                <button type="button" class="btn sm btn-ghost" data-act="pr-open-diff">Changes</button>
+                <button type="button" class="btn sm btn-ghost" data-act="pr-open-diff">${esc(t('hub.prs.changes'))}</button>
               </div>
             </div>
             ${prListHtml}
@@ -297,7 +344,7 @@ export function mountHubView(root) {
       <div class="hub-inner">
         ${renderHeader('prs', `
           <button type="button" class="btn sm btn-ghost" data-act="hub-refresh" ${bucket.loading ? 'disabled' : ''}>
-            ${icon('refresh')}<span>${bucket.loading ? 'Refreshing…' : 'Refresh'}</span>
+            ${icon('refresh')}<span>${esc(bucket.loading ? t('hub.refreshing') : t('common.refresh'))}</span>
           </button>
         `)}
         ${filterHtml}
@@ -308,29 +355,29 @@ export function mountHubView(root) {
   // ───────────────────── 2. Scheduled ─────────────────────
   function renderScheduled() {
     const bucket = local.scheduled
-    const editing = bucket.editingId ? bucket.items.find((t) => t.id === bucket.editingId) : null
+    const editing = bucket.editingId ? bucket.items.find((x) => x.id === bucket.editingId) : null
     const selInterval = editing ? editing.intervalMinutes : bucket.draftInterval
 
     const formHtml = bucket.formOpen ? `
       <form class="hub-card hub-form" data-form="scheduled">
-        <div class="hub-form-title">${editing ? 'Edit scheduled task' : 'New scheduled task'}</div>
+        <div class="hub-form-title">${esc(editing ? t('hub.scheduled.form.editTitle') : t('hub.scheduled.form.newTitle'))}</div>
         <div class="hub-form-grid">
           <div class="field">
-            <label for="sched-name">Task name</label>
-            <input id="sched-name" name="name" class="input" required placeholder="e.g. Daily test & lint sweep" value="${esc(editing?.name || '')}" />
+            <label for="sched-name">${esc(t('hub.scheduled.form.name'))}</label>
+            <input id="sched-name" name="name" class="input" dir="auto" required placeholder="${esc(t('hub.scheduled.form.namePlaceholder'))}" value="${esc(editing?.name || '')}" />
           </div>
           <div class="field">
-            <span class="field-label">Project</span>
+            <span class="field-label">${esc(t('hub.project.label'))}</span>
             <input type="hidden" name="projectId" value="${esc(editing?.projectId || '')}" />
             <button type="button" class="dropdown-btn" data-act="pick-sched-project" aria-haspopup="menu" aria-expanded="false">
               ${icon('folder', 'ti-sm')}
-              <span class="label">${esc(projectLabel(editing?.projectId || '', 'Default / No project'))}</span>
+              <span class="label">${esc(projectLabel(editing?.projectId || '', t('hub.project.defaultNone')))}</span>
               ${icon('chevron-down')}
             </button>
           </div>
         </div>
         <div class="field">
-          <label>Cadence</label>
+          <label>${esc(t('hub.scheduled.form.cadence'))}</label>
           <div class="hub-chip-row">
             ${SCHEDULE_PRESETS.map((p) => `
               <button type="button" class="hub-pill${selInterval === p.minutes ? ' active' : ''}" data-act="sched-interval" data-val="${p.minutes}">${esc(p.label)}</button>
@@ -338,32 +385,32 @@ export function mountHubView(root) {
           </div>
         </div>
         <div class="field">
-          <label for="sched-prompt">Prompt</label>
-          <textarea id="sched-prompt" name="prompt" class="input hub-textarea" rows="3" required placeholder="Describe what the agent should check or run each time…">${esc(editing?.prompt || '')}</textarea>
+          <label for="sched-prompt">${esc(t('hub.scheduled.form.prompt'))}</label>
+          <textarea id="sched-prompt" name="prompt" class="input hub-textarea" dir="auto" rows="3" required placeholder="${esc(t('hub.scheduled.form.promptPlaceholder'))}">${esc(editing?.prompt || '')}</textarea>
         </div>
         <div class="hub-form-foot">
-          <button type="button" class="btn sm btn-ghost" data-act="sched-cancel">Cancel</button>
-          <button type="submit" class="btn sm btn-light">${editing ? 'Save changes' : 'Create schedule'}</button>
+          <button type="button" class="btn sm btn-ghost" data-act="sched-cancel">${esc(t('common.cancel'))}</button>
+          <button type="submit" class="btn sm btn-light">${esc(editing ? t('hub.saveChanges') : t('hub.scheduled.form.create'))}</button>
         </div>
       </form>` : ''
 
     let listHtml = ''
     if (bucket.loading && !bucket.loaded) {
-      listHtml = `<div class="hub-empty"><span class="shimmer-text">Loading scheduled tasks…</span></div>`
+      listHtml = `<div class="hub-empty"><span class="shimmer-text">${esc(t('hub.scheduled.loading'))}</span></div>`
     } else if (!bucket.items.length) {
       listHtml = `
         <div class="hub-empty-card">
           <div class="hub-empty-icon">${HUB_ICONS.scheduled}</div>
-          <div class="hub-empty-title">No scheduled automations yet</div>
-          <p class="hub-empty-sub">Create a recurring prompt or start from one of these quick templates:</p>
+          <div class="hub-empty-title">${esc(t('hub.scheduled.empty.title'))}</div>
+          <p class="hub-empty-sub">${esc(t('hub.scheduled.empty.body'))}</p>
           <div class="hub-template-grid">
             ${SCHEDULE_TEMPLATES.map((tpl, idx) => `
               <button type="button" class="hub-template-card" data-act="sched-template" data-idx="${idx}">
                 <div class="hub-template-head">
-                  <span>${esc(tpl.name)}</span>
-                  <span class="badge">${esc(tpl.scheduleLabel)}</span>
+                  <span>${esc(t(tpl.nameKey))}</span>
+                  <span class="badge">${esc(cadenceDisplay(tpl.intervalMinutes, tpl.canonicalScheduleLabel))}</span>
                 </div>
-                <p class="hub-template-desc">${esc(tpl.prompt)}</p>
+                <p class="hub-template-desc">${esc(t(tpl.promptKey))}</p>
               </button>
             `).join('')}
           </div>
@@ -372,32 +419,33 @@ export function mountHubView(root) {
       listHtml = bucket.items.map((task) => {
         const proj = task.projectId ? projectById(task.projectId) : null
         const isRunningNow = bucket.runningId === task.id
+        const toggleLbl = task.enabled ? t('hub.scheduled.pause') : t('hub.scheduled.enable')
         return `
           <article class="hub-card">
             <div class="hub-card-head">
               <div class="hub-card-id">
-                <button type="button" class="switch" role="switch" aria-checked="${task.enabled ? 'true' : 'false'}" data-act="sched-toggle" data-id="${esc(task.id)}" title="${task.enabled ? 'Pause schedule' : 'Enable schedule'}"></button>
+                <button type="button" class="switch" role="switch" aria-checked="${task.enabled ? 'true' : 'false'}" data-act="sched-toggle" data-id="${esc(task.id)}" title="${esc(toggleLbl)}" aria-label="${esc(toggleLbl)}"></button>
                 <div class="min-w-0">
                   <div class="hub-card-title-row">
-                    <span class="hub-card-title">${esc(task.name)}</span>
-                    <span class="badge ${task.enabled ? 'info' : ''}">${esc(task.scheduleLabel)}</span>
+                    <span class="hub-card-title" dir="auto">${esc(task.name)}</span>
+                    <span class="badge ${task.enabled ? 'info' : ''}">${esc(cadenceDisplay(task.intervalMinutes, task.scheduleLabel))}</span>
                     ${proj ? `<span class="badge">${esc(proj.name)}</span>` : ''}
                   </div>
-                  <p class="hub-card-desc">${esc(task.prompt)}</p>
+                  <p class="hub-card-desc" dir="auto">${esc(task.prompt)}</p>
                   <div class="hub-meta-line">
-                    <span>Last run: ${task.lastRunAt ? relTime(task.lastRunAt) : 'Never'}</span>
+                    <span>${esc(t('hub.scheduled.lastRun', { time: task.lastRunAt ? fmtRelTime(task.lastRunAt, { short: true }) : t('hub.scheduled.never') }))}</span>
                     <span>·</span>
-                    <span>Next: ${task.enabled ? fmtDue(task.nextRunAt) : 'Paused'}</span>
-                    ${task.lastThreadId ? `<span>·</span><button type="button" class="hub-inline-link" data-act="open-thread-ref" data-tid="${esc(task.lastThreadId)}">Open last thread</button>` : ''}
+                    <span>${esc(t('hub.scheduled.next', { time: task.enabled ? fmtDue(task.nextRunAt) : t('hub.scheduled.paused') }))}</span>
+                    ${task.lastThreadId ? `<span>·</span><button type="button" class="hub-inline-link" data-act="open-thread-ref" data-tid="${esc(task.lastThreadId)}">${esc(t('hub.scheduled.openLastThread'))}</button>` : ''}
                   </div>
                 </div>
               </div>
               <div class="hub-row-actions">
                 <button type="button" class="btn sm btn-light" data-act="sched-run" data-id="${esc(task.id)}" ${isRunningNow ? 'disabled' : ''}>
-                  ${isRunningNow ? 'Starting…' : 'Run now'}
+                  ${esc(isRunningNow ? t('hub.scheduled.starting') : t('hub.scheduled.runNow'))}
                 </button>
-                <button type="button" class="icon-btn sm" data-act="sched-edit" data-id="${esc(task.id)}" title="Edit">${icon('edit')}</button>
-                <button type="button" class="icon-btn sm" data-act="sched-delete" data-id="${esc(task.id)}" title="Delete">${icon('trash')}</button>
+                <button type="button" class="icon-btn sm" data-act="sched-edit" data-id="${esc(task.id)}" title="${esc(t('common.edit'))}" aria-label="${esc(t('common.edit'))}">${icon('edit')}</button>
+                <button type="button" class="icon-btn sm" data-act="sched-delete" data-id="${esc(task.id)}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">${icon('trash')}</button>
               </div>
             </div>
           </article>`
@@ -408,7 +456,7 @@ export function mountHubView(root) {
       <div class="hub-inner">
         ${renderHeader('scheduled', `
           <button type="button" class="btn sm btn-light" data-act="sched-new">
-            ${icon('plus')}<span>New schedule</span>
+            ${icon('plus')}<span>${esc(t('hub.scheduled.new'))}</span>
           </button>
         `)}
         ${formHtml}
@@ -419,10 +467,10 @@ export function mountHubView(root) {
   // ───────────────────── 3. Ideas ─────────────────────
   function renderIdeas() {
     const bucket = local.ideas
-    const q = bucket.search.trim().toLowerCase()
+    const q = foldSearch(bucket.search.trim())
     const filtered = bucket.items.filter((it) => {
       if (bucket.statusFilter !== 'all' && it.status !== bucket.statusFilter) return false
-      if (q && !`${it.title} ${it.notes} ${it.tag}`.toLowerCase().includes(q)) return false
+      if (q && !foldSearch(`${it.title} ${it.notes} ${it.tag} ${ideaTagLabel(it.tag)}`).includes(q)) return false
       return true
     })
 
@@ -436,20 +484,20 @@ export function mountHubView(root) {
     const captureHtml = `
       <form class="hub-capture" data-form="idea-capture">
         <div class="hub-capture-row">
-          <input name="title" class="hub-capture-input" placeholder="Capture a feature idea, bug, or refactor… (press Enter)" autocomplete="off" required />
+          <input name="title" class="hub-capture-input" dir="auto" placeholder="${esc(t('hub.ideas.capturePlaceholder'))}" autocomplete="off" required />
           <div class="hub-capture-controls">
             <input type="hidden" name="tag" value="${esc(bucket.draftTag)}" />
-            <button type="button" class="hub-capture-pick" data-act="pick-idea-tag" aria-haspopup="menu" aria-expanded="false" title="Category">
-              <span class="label">${esc(bucket.draftTag)}</span>
+            <button type="button" class="hub-capture-pick" data-act="pick-idea-tag" aria-haspopup="menu" aria-expanded="false" title="${esc(t('hub.ideas.category'))}">
+              <span class="label">${esc(ideaTagLabel(bucket.draftTag))}</span>
               ${icon('chevron-down')}
             </button>
             <input type="hidden" name="projectId" value="${esc(bucket.draftProjectId)}" />
-            <button type="button" class="hub-capture-pick" data-act="pick-idea-project" aria-haspopup="menu" aria-expanded="false" title="Project">
+            <button type="button" class="hub-capture-pick" data-act="pick-idea-project" aria-haspopup="menu" aria-expanded="false" title="${esc(t('hub.project.label'))}">
               ${icon('folder', 'ti-xs')}
-              <span class="label truncate">${esc(projectLabel(bucket.draftProjectId, 'No project'))}</span>
+              <span class="label truncate">${esc(projectLabel(bucket.draftProjectId, t('hub.project.none')))}</span>
               ${icon('chevron-down')}
             </button>
-            <button type="submit" class="btn sm btn-light hub-capture-add">${icon('plus')}<span>Add</span></button>
+            <button type="submit" class="btn sm btn-light hub-capture-add">${icon('plus')}<span>${esc(t('common.save'))}</span></button>
           </div>
         </div>
       </form>`
@@ -458,69 +506,70 @@ export function mountHubView(root) {
       <div class="hub-toolbar">
         <div class="hub-filter-bar">
           ${[
-            ['all', `All (${counts.all})`],
-            ['open', `Open (${counts.open})`],
-            ['in-progress', `In progress (${counts['in-progress']})`],
-            ['done', `Done (${counts.done})`],
+            ['all', t('hub.filter.allCount', { count: fmtNumber(counts.all) })],
+            ['open', t('hub.ideas.filter.open', { count: fmtNumber(counts.open) })],
+            ['in-progress', t('hub.ideas.filter.inProgress', { count: fmtNumber(counts['in-progress']) })],
+            ['done', t('hub.ideas.filter.done', { count: fmtNumber(counts.done) })],
           ].map(([val, lbl]) => `
-            <button type="button" class="hub-pill${bucket.statusFilter === val ? ' active' : ''}" data-act="idea-filter" data-val="${val}">${lbl}</button>
+            <button type="button" class="hub-pill${bucket.statusFilter === val ? ' active' : ''}" data-act="idea-filter" data-val="${val}">${esc(lbl)}</button>
           `).join('')}
         </div>
         <label class="hub-search">
           ${icon('search')}
-          <input type="search" data-idea-search placeholder="Filter ideas…" value="${esc(bucket.search)}" autocomplete="off" spellcheck="false" />
+          <input type="search" data-idea-search placeholder="${esc(t('hub.ideas.filterPlaceholder'))}" value="${esc(bucket.search)}" autocomplete="off" spellcheck="false" />
         </label>
       </div>`
 
     let listHtml = ''
     if (bucket.loading && !bucket.loaded) {
-      listHtml = `<div class="hub-empty"><span class="shimmer-text">Loading ideas…</span></div>`
+      listHtml = `<div class="hub-empty"><span class="shimmer-text">${esc(t('hub.ideas.loading'))}</span></div>`
     } else if (!filtered.length) {
       listHtml = `
         <div class="hub-empty-card">
           <div class="hub-empty-icon">${HUB_ICONS.ideas}</div>
-          <div class="hub-empty-title">${bucket.items.length ? 'No matching ideas' : 'Capture your next idea'}</div>
-          <p class="hub-empty-sub">${bucket.items.length ? 'Try another filter or search term.' : 'Type an idea above and press Enter. Launch any idea directly into a thread whenever you are ready.'}</p>
+          <div class="hub-empty-title">${esc(bucket.items.length ? t('hub.ideas.empty.noMatchTitle') : t('hub.ideas.empty.title'))}</div>
+          <p class="hub-empty-sub">${esc(bucket.items.length ? t('hub.empty.tryAnotherFilter') : t('hub.ideas.empty.body'))}</p>
         </div>`
     } else {
       listHtml = filtered.map((idea) => {
         const proj = idea.projectId ? projectById(idea.projectId) : null
         const expanded = bucket.expandedId === idea.id
         const isDone = idea.status === 'done'
+        const doneLbl = isDone ? t('hub.ideas.markOpen') : t('hub.ideas.markDone')
         return `
           <article class="hub-card${isDone ? ' is-done' : ''}">
             <div class="hub-card-head">
               <div class="hub-card-id">
-                <button type="button" class="hub-check${isDone ? ' checked' : ''}" data-act="idea-toggle-done" data-id="${esc(idea.id)}" title="${isDone ? 'Mark open' : 'Mark done'}" aria-label="${isDone ? 'Mark open' : 'Mark done'}">
+                <button type="button" class="hub-check${isDone ? ' checked' : ''}" data-act="idea-toggle-done" data-id="${esc(idea.id)}" title="${esc(doneLbl)}" aria-label="${esc(doneLbl)}">
                   ${isDone ? icon('check', 'ti-xs') : ''}
                 </button>
                 <div class="min-w-0">
                   <div class="hub-card-title-row">
-                    <button type="button" class="hub-card-title-btn" data-act="idea-expand" data-id="${esc(idea.id)}">${esc(idea.title)}</button>
-                    <span class="badge">${esc(idea.tag)}</span>
-                    ${idea.status === 'in-progress' ? `<span class="badge info">In progress</span>` : ''}
+                    <button type="button" class="hub-card-title-btn" dir="auto" data-act="idea-expand" data-id="${esc(idea.id)}">${esc(idea.title)}</button>
+                    <span class="badge">${esc(ideaTagLabel(idea.tag))}</span>
+                    ${idea.status === 'in-progress' ? `<span class="badge info">${esc(t('hub.ideas.status.inProgress'))}</span>` : ''}
                     ${proj ? `<span class="badge">${esc(proj.name)}</span>` : ''}
                   </div>
-                  ${!expanded && idea.notes ? `<p class="hub-card-desc">${esc(idea.notes)}</p>` : ''}
+                  ${!expanded && idea.notes ? `<p class="hub-card-desc" dir="auto">${esc(idea.notes)}</p>` : ''}
                   <div class="hub-meta-line">
-                    <span>Updated ${relTime(idea.updatedAt)}</span>
+                    <span>${esc(t('hub.updatedAgo', { time: fmtRelTime(idea.updatedAt, { short: true }) }))}</span>
                   </div>
                 </div>
               </div>
               <div class="hub-row-actions">
                 ${idea.threadId
-                  ? `<button type="button" class="btn sm btn-ghost" data-act="open-thread-ref" data-tid="${esc(idea.threadId)}">Open thread</button>`
-                  : `<button type="button" class="btn sm btn-light" data-act="idea-start-thread" data-id="${esc(idea.id)}">Start thread</button>`}
-                <button type="button" class="icon-btn sm" data-act="idea-expand" data-id="${esc(idea.id)}" title="Notes">${icon('edit')}</button>
-                <button type="button" class="icon-btn sm" data-act="idea-delete" data-id="${esc(idea.id)}" title="Delete">${icon('trash')}</button>
+                  ? `<button type="button" class="btn sm btn-ghost" data-act="open-thread-ref" data-tid="${esc(idea.threadId)}">${esc(t('hub.ideas.openThread'))}</button>`
+                  : `<button type="button" class="btn sm btn-light" data-act="idea-start-thread" data-id="${esc(idea.id)}">${esc(t('hub.ideas.startThread'))}</button>`}
+                <button type="button" class="icon-btn sm" data-act="idea-expand" data-id="${esc(idea.id)}" title="${esc(t('hub.ideas.notes'))}" aria-label="${esc(t('hub.ideas.notes'))}">${icon('edit')}</button>
+                <button type="button" class="icon-btn sm" data-act="idea-delete" data-id="${esc(idea.id)}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">${icon('trash')}</button>
               </div>
             </div>
             ${expanded ? `
               <form class="hub-inline-editor" data-form="idea-notes" data-id="${esc(idea.id)}">
-                <textarea name="notes" class="input hub-textarea" rows="3" placeholder="Add implementation notes, acceptance criteria, or links…">${esc(idea.notes || '')}</textarea>
+                <textarea name="notes" class="input hub-textarea" dir="auto" rows="3" placeholder="${esc(t('hub.ideas.notesPlaceholder'))}">${esc(idea.notes || '')}</textarea>
                 <div class="hub-form-foot">
-                  <button type="button" class="btn sm btn-ghost" data-act="idea-expand" data-id="${esc(idea.id)}">Close</button>
-                  <button type="submit" class="btn sm btn-light">Save notes</button>
+                  <button type="button" class="btn sm btn-ghost" data-act="idea-expand" data-id="${esc(idea.id)}">${esc(t('common.close'))}</button>
+                  <button type="submit" class="btn sm btn-light">${esc(t('hub.ideas.saveNotes'))}</button>
                 </div>
               </form>` : ''}
           </article>`
@@ -539,42 +588,42 @@ export function mountHubView(root) {
   // ───────────────────── 4. Skills ─────────────────────
   function renderSkills() {
     const bucket = local.skills
-    const q = bucket.search.trim().toLowerCase()
+    const q = foldSearch(bucket.search.trim())
     const filtered = bucket.items.filter((sk) => {
       if (bucket.scopeFilter !== 'all' && sk.scope !== bucket.scopeFilter) return false
-      if (q && !`${sk.name} ${sk.description} ${sk.source}`.toLowerCase().includes(q)) return false
+      if (q && !foldSearch(`${sk.name} ${sk.description} ${sk.source} ${skillScopeLabel(sk.scope)}`).includes(q)) return false
       return true
     })
 
     const formHtml = bucket.formOpen ? `
       <form class="hub-card hub-form" data-form="skill-create">
-        <div class="hub-form-title">Create a reusable SKILL.md</div>
+        <div class="hub-form-title">${esc(t('hub.skills.form.title'))}</div>
         <div class="hub-form-grid">
           <div class="field">
-            <label for="skill-name">Skill name</label>
-            <input id="skill-name" name="name" class="input" required placeholder="e.g. PR Security Audit" />
+            <label for="skill-name">${esc(t('hub.skills.form.name'))}</label>
+            <input id="skill-name" name="name" class="input" dir="auto" required placeholder="${esc(t('hub.skills.form.namePlaceholder'))}" />
           </div>
           <div class="field">
-            <span class="field-label">Save location</span>
+            <span class="field-label">${esc(t('hub.skills.form.location'))}</span>
             <input type="hidden" name="projectId" value="" />
             <button type="button" class="dropdown-btn" data-act="pick-skill-project" aria-haspopup="menu" aria-expanded="false">
               ${icon('folder', 'ti-sm')}
-              <span class="label">Star Code custom skills (all projects)</span>
+              <span class="label">${esc(t('hub.skills.form.locationGlobal'))}</span>
               ${icon('chevron-down')}
             </button>
           </div>
         </div>
         <div class="field">
-          <label for="skill-desc">Short description</label>
-          <input id="skill-desc" name="description" class="input" placeholder="When should agents use this skill?" />
+          <label for="skill-desc">${esc(t('hub.skills.form.description'))}</label>
+          <input id="skill-desc" name="description" class="input" dir="auto" placeholder="${esc(t('hub.skills.form.descriptionPlaceholder'))}" />
         </div>
         <div class="field">
-          <label for="skill-content">Instructions (Markdown)</label>
-          <textarea id="skill-content" name="content" class="input hub-textarea" rows="5" required placeholder="# Steps&#10;1. Inspect changed files…&#10;2. Run tests before finalizing…"></textarea>
+          <label for="skill-content">${esc(t('hub.skills.form.instructions'))}</label>
+          <textarea id="skill-content" name="content" class="input hub-textarea" dir="auto" rows="5" required placeholder="${esc(t('hub.skills.form.instructionsPlaceholder'))}"></textarea>
         </div>
         <div class="hub-form-foot">
-          <button type="button" class="btn sm btn-ghost" data-act="skill-cancel">Cancel</button>
-          <button type="submit" class="btn sm btn-light">Save skill</button>
+          <button type="button" class="btn sm btn-ghost" data-act="skill-cancel">${esc(t('common.cancel'))}</button>
+          <button type="submit" class="btn sm btn-light">${esc(t('hub.skills.form.save'))}</button>
         </div>
       </form>` : ''
 
@@ -589,53 +638,59 @@ export function mountHubView(root) {
       <div class="hub-toolbar">
         <div class="hub-filter-bar">
           ${[
-            ['all', `All (${counts.all})`],
-            ['custom', `Custom (${counts.custom})`],
-            ['project', `Project (${counts.project})`],
-            ['global', `Global (${counts.global})`],
+            ['all', t('hub.filter.allCount', { count: fmtNumber(counts.all) })],
+            ['custom', t('hub.skills.filter.custom', { count: fmtNumber(counts.custom) })],
+            ['project', t('hub.skills.filter.project', { count: fmtNumber(counts.project) })],
+            ['global', t('hub.skills.filter.global', { count: fmtNumber(counts.global) })],
           ].map(([val, lbl]) => `
-            <button type="button" class="hub-pill${bucket.scopeFilter === val ? ' active' : ''}" data-act="skill-filter" data-val="${val}">${lbl}</button>
+            <button type="button" class="hub-pill${bucket.scopeFilter === val ? ' active' : ''}" data-act="skill-filter" data-val="${val}">${esc(lbl)}</button>
           `).join('')}
         </div>
         <label class="hub-search">
           ${icon('search')}
-          <input type="search" data-skill-search placeholder="Search skills…" value="${esc(bucket.search)}" autocomplete="off" spellcheck="false" />
+          <input type="search" data-skill-search placeholder="${esc(t('hub.skills.searchPlaceholder'))}" value="${esc(bucket.search)}" autocomplete="off" spellcheck="false" />
         </label>
       </div>`
 
     let listHtml = ''
     if (bucket.loading && !bucket.loaded) {
-      listHtml = `<div class="hub-empty"><span class="shimmer-text">Scanning workspace and global SKILL.md files…</span></div>`
+      listHtml = `<div class="hub-empty"><span class="shimmer-text">${esc(t('hub.skills.loading'))}</span></div>`
     } else if (!filtered.length) {
+      const pathsHtml = '<code dir="ltr">.agents/skills</code>, <code dir="ltr">~/.claude/skills</code>, <code dir="ltr">~/.codex/skills</code>, <code dir="ltr">~/.gemini/skills</code>'
+      const emptySub = bucket.items.length
+        ? esc(t('hub.empty.tryAnotherFilter'))
+        : esc(t('hub.skills.empty.body', { paths: '__SKILL_PATHS__' })).replace('__SKILL_PATHS__', pathsHtml)
       listHtml = `
         <div class="hub-empty-card">
           <div class="hub-empty-icon">${HUB_ICONS.skills}</div>
-          <div class="hub-empty-title">${bucket.items.length ? 'No matching skills' : 'No skills found yet'}</div>
-          <p class="hub-empty-sub">Star Code scans <code>.agents/skills</code>, <code>~/.claude/skills</code>, <code>~/.codex/skills</code>, and <code>~/.gemini/skills</code>, or you can create your own skill right here.</p>
+          <div class="hub-empty-title">${esc(bucket.items.length ? t('hub.skills.empty.noMatchTitle') : t('hub.skills.empty.title'))}</div>
+          <p class="hub-empty-sub">${emptySub}</p>
         </div>`
     } else {
       listHtml = `<div class="hub-skills-grid">${filtered.map((sk) => {
         const expanded = bucket.expandedId === sk.id
-        const scopeLabel = sk.scope === 'custom' ? 'Custom' : sk.source
+        const scopeLabel = sk.scope === 'custom' ? t('hub.skills.scope.custom') : sk.source
+        const scopeTitle = t('hub.skills.scopeTitle', { scope: skillScopeLabel(sk.scope), source: sk.source })
+        const detailsLbl = expanded ? t('hub.skills.hideDetails') : t('hub.skills.viewSkillMd')
         return `
           <article class="hub-skill-card${expanded ? ' is-expanded' : ''}">
             <div class="hub-skill-top">
-              <button type="button" class="hub-skill-name truncate" data-act="skill-expand" data-id="${esc(sk.id)}" title="${esc(sk.name)}">${esc(sk.name)}</button>
-              <span class="badge ${sk.scope === 'custom' ? 'info' : ''}" title="${esc(sk.scope)} · ${esc(sk.source)}">${esc(scopeLabel)}</span>
+              <button type="button" class="hub-skill-name truncate" dir="auto" data-act="skill-expand" data-id="${esc(sk.id)}" title="${esc(sk.name)}">${esc(sk.name)}</button>
+              <span class="badge ${sk.scope === 'custom' ? 'info' : ''}" title="${esc(scopeTitle)}">${esc(scopeLabel)}</span>
             </div>
-            <p class="hub-skill-desc" title="${esc(sk.description)}">${esc(sk.description)}</p>
+            <p class="hub-skill-desc" dir="auto" title="${esc(sk.description)}">${esc(sk.description)}</p>
             <div class="hub-skill-foot">
-              <button type="button" class="btn xs btn-ghost hub-skill-use" data-act="skill-use" data-id="${esc(sk.id)}">Use</button>
+              <button type="button" class="btn xs btn-ghost hub-skill-use" data-act="skill-use" data-id="${esc(sk.id)}">${esc(t('hub.skills.use'))}</button>
               <div class="hub-skill-icons">
-                <button type="button" class="icon-btn xs" data-act="skill-expand" data-id="${esc(sk.id)}" title="${expanded ? 'Hide details' : 'View SKILL.md'}">${icon('eye')}</button>
-                <button type="button" class="icon-btn xs" data-act="skill-open-folder" data-path="${esc(sk.path)}" title="Open skill folder">${icon('folder-open')}</button>
-                ${sk.editable ? `<button type="button" class="icon-btn xs" data-act="skill-delete" data-id="${esc(sk.id)}" title="Delete skill">${icon('trash')}</button>` : ''}
+                <button type="button" class="icon-btn xs" data-act="skill-expand" data-id="${esc(sk.id)}" title="${esc(detailsLbl)}" aria-label="${esc(detailsLbl)}">${icon('eye')}</button>
+                <button type="button" class="icon-btn xs" data-act="skill-open-folder" data-path="${esc(sk.path)}" title="${esc(t('hub.skills.openFolder'))}" aria-label="${esc(t('hub.skills.openFolder'))}">${icon('folder-open')}</button>
+                ${sk.editable ? `<button type="button" class="icon-btn xs" data-act="skill-delete" data-id="${esc(sk.id)}" title="${esc(t('hub.skills.delete'))}" aria-label="${esc(t('hub.skills.delete'))}">${icon('trash')}</button>` : ''}
               </div>
             </div>
             ${expanded ? `
               <div class="hub-skill-preview">
-                <div class="hub-meta-line"><code>${esc(sk.path)}</code></div>
-                <pre class="hub-skill-body">${esc(sk.content || '(Empty skill instructions)')}</pre>
+                <div class="hub-meta-line"><code dir="ltr">${esc(sk.path)}</code></div>
+                <pre class="hub-skill-body" dir="auto">${esc(sk.content || t('hub.skills.emptyInstructions'))}</pre>
               </div>` : ''}
           </article>`
       }).join('')}</div>`
@@ -644,8 +699,8 @@ export function mountHubView(root) {
     return `
       <div class="hub-inner is-wide">
         ${renderHeader('skills', `
-          <button type="button" class="btn sm btn-ghost" data-act="hub-refresh" ${bucket.loading ? 'disabled' : ''}>${icon('refresh')}<span>Rescan</span></button>
-          <button type="button" class="btn sm btn-light" data-act="skill-new">${icon('plus')}<span>New skill</span></button>
+          <button type="button" class="btn sm btn-ghost" data-act="hub-refresh" ${bucket.loading ? 'disabled' : ''}>${icon('refresh')}<span>${esc(t('hub.skills.rescan'))}</span></button>
+          <button type="button" class="btn sm btn-light" data-act="skill-new">${icon('plus')}<span>${esc(t('hub.skills.new'))}</span></button>
         `)}
         ${formHtml}
         ${toolbarHtml}
@@ -662,55 +717,55 @@ export function mountHubView(root) {
 
     const formHtml = bucket.formOpen ? `
       <form class="hub-card hub-form" data-form="connector">
-        <div class="hub-form-title">${editing ? 'Edit MCP connector' : 'Add MCP connector'}</div>
+        <div class="hub-form-title">${esc(editing ? t('hub.connectors.form.editTitle') : t('hub.connectors.form.addTitle'))}</div>
         <div class="hub-form-grid">
           <div class="field">
-            <label for="conn-name">Name</label>
-            <input id="conn-name" name="name" class="input" required placeholder="e.g. GitHub, Linear, Postgres" value="${esc(pre?.name || '')}" />
+            <label for="conn-name">${esc(t('hub.connectors.form.name'))}</label>
+            <input id="conn-name" name="name" class="input" dir="auto" required placeholder="${esc(t('hub.connectors.form.namePlaceholder'))}" value="${esc(pre?.name || '')}" />
           </div>
           <div class="field">
-            <label>Transport</label>
+            <label>${esc(t('hub.connectors.form.transport'))}</label>
             <div class="hub-chip-row">
-              <button type="button" class="hub-pill${transport === 'stdio' ? ' active' : ''}" data-act="conn-transport" data-val="stdio">Stdio (CLI)</button>
-              <button type="button" class="hub-pill${transport === 'http' ? ' active' : ''}" data-act="conn-transport" data-val="http">HTTP / SSE</button>
+              <button type="button" class="hub-pill${transport === 'stdio' ? ' active' : ''}" data-act="conn-transport" data-val="stdio">${esc(t('hub.connectors.transport.stdio'))}</button>
+              <button type="button" class="hub-pill${transport === 'http' ? ' active' : ''}" data-act="conn-transport" data-val="http">${esc(t('hub.connectors.transport.http'))}</button>
             </div>
           </div>
         </div>
         ${transport === 'http' ? `
           <div class="field">
-            <label for="conn-url">Server URL</label>
-            <input id="conn-url" name="url" class="input" required placeholder="https://mcp.example.com/sse" value="${esc(pre?.url || '')}" />
+            <label for="conn-url">${esc(t('hub.connectors.form.url'))}</label>
+            <input id="conn-url" name="url" class="input" dir="ltr" required placeholder="https://mcp.example.com/sse" value="${esc(pre?.url || '')}" />
           </div>` : `
           <div class="hub-form-grid">
             <div class="field">
-              <label for="conn-cmd">Command</label>
-              <input id="conn-cmd" name="command" class="input" required placeholder="npx" value="${esc(pre?.command || '')}" />
+              <label for="conn-cmd">${esc(t('hub.connectors.form.command'))}</label>
+              <input id="conn-cmd" name="command" class="input" dir="ltr" required placeholder="npx" value="${esc(pre?.command || '')}" />
             </div>
             <div class="field">
-              <label for="conn-args">Arguments (space-separated)</label>
-              <input id="conn-args" name="args" class="input" placeholder="-y @modelcontextprotocol/server-github" value="${esc((pre?.args || []).join(' '))}" />
+              <label for="conn-args">${esc(t('hub.connectors.form.args'))}</label>
+              <input id="conn-args" name="args" class="input" dir="ltr" placeholder="-y @modelcontextprotocol/server-github" value="${esc((pre?.args || []).join(' '))}" />
             </div>
           </div>`}
         <div class="field">
-          <label for="conn-desc">Description</label>
-          <input id="conn-desc" name="description" class="input" placeholder="What tools or data does this connector expose?" value="${esc(pre?.description || '')}" />
+          <label for="conn-desc">${esc(t('hub.connectors.form.description'))}</label>
+          <input id="conn-desc" name="description" class="input" dir="auto" placeholder="${esc(t('hub.connectors.form.descriptionPlaceholder'))}" value="${esc(pre?.description || '')}" />
         </div>
         <div class="hub-form-foot">
-          <button type="button" class="btn sm btn-ghost" data-act="conn-cancel">Cancel</button>
-          <button type="submit" class="btn sm btn-light">${editing ? 'Save connector' : 'Add connector'}</button>
+          <button type="button" class="btn sm btn-ghost" data-act="conn-cancel">${esc(t('common.cancel'))}</button>
+          <button type="submit" class="btn sm btn-light">${esc(editing ? t('hub.connectors.form.save') : t('hub.connectors.add'))}</button>
         </div>
       </form>` : ''
 
     const existingNames = new Set(bucket.items.map((c) => c.name.toLowerCase()))
     const presetsHtml = `
       <div class="hub-presets-section">
-        <div class="hub-section-label">Popular MCP presets</div>
+        <div class="hub-section-label">${esc(t('hub.connectors.presets'))}</div>
         <div class="hub-chip-row">
           ${CONNECTOR_PRESETS.map((p, idx) => {
             const added = existingNames.has(p.name.toLowerCase())
             return `<button type="button" class="hub-preset-chip${added ? ' added' : ''}" data-act="conn-preset" data-idx="${idx}">
               <span>${esc(p.name)}</span>
-              <span class="muted">${added ? 'Added' : '+ Add'}</span>
+              <span class="muted">${esc(added ? t('hub.connectors.presetAdded') : t('hub.connectors.presetAdd'))}</span>
             </button>`
           }).join('')}
         </div>
@@ -718,13 +773,13 @@ export function mountHubView(root) {
 
     let listHtml = ''
     if (bucket.loading && !bucket.loaded) {
-      listHtml = `<div class="hub-empty"><span class="shimmer-text">Loading MCP connectors…</span></div>`
+      listHtml = `<div class="hub-empty"><span class="shimmer-text">${esc(t('hub.connectors.loading'))}</span></div>`
     } else if (!bucket.items.length) {
       listHtml = `
         <div class="hub-empty-card">
           <div class="hub-empty-icon">${HUB_ICONS.connectors}</div>
-          <div class="hub-empty-title">No connectors configured yet</div>
-          <p class="hub-empty-sub">Pick a preset above or add any custom Stdio or HTTP MCP server. Star Code also automatically surfaces MCP servers configured in Claude, Codex, and Antigravity.</p>
+          <div class="hub-empty-title">${esc(t('hub.connectors.empty.title'))}</div>
+          <p class="hub-empty-sub">${esc(t('hub.connectors.empty.body'))}</p>
         </div>`
     } else {
       listHtml = bucket.items.map((conn) => {
@@ -734,40 +789,41 @@ export function mountHubView(root) {
         const sourceLabel = conn.source === 'star-code' ? 'Star Code' : conn.source.charAt(0).toUpperCase() + conn.source.slice(1)
         const statusCls = conn.status === 'connected' ? 'ok' : conn.status === 'error' ? 'danger' : conn.status === 'connecting' ? 'info' : ''
         const statusTxt = conn.status === 'connected'
-          ? `Connected · ${conn.toolCount || 0} tool${conn.toolCount === 1 ? '' : 's'}`
+          ? tp('hub.connectors.status.connectedTools', conn.toolCount || 0)
           : conn.status === 'error'
-            ? 'Error'
+            ? t('common.error')
             : conn.status === 'connecting'
-              ? 'Connecting…'
-              : conn.enabled ? 'Ready' : 'Disabled'
+              ? t('hub.connectors.status.connecting')
+              : conn.enabled ? t('hub.connectors.status.ready') : t('hub.connectors.status.disabled')
         const toolsPreview = Array.isArray(conn.toolNames) && conn.toolNames.length
-          ? `<div class="hub-chip-row" style="margin-top:6px">${conn.toolNames.slice(0, 8).map((n) => `<span class="hub-mono-tag">${esc(n)}</span>`).join('')}${conn.toolNames.length > 8 ? `<span class="muted">+${conn.toolNames.length - 8} more</span>` : ''}</div>`
+          ? `<div class="hub-chip-row" style="margin-top:6px">${conn.toolNames.slice(0, 8).map((n) => `<span class="hub-mono-tag" dir="ltr">${esc(n)}</span>`).join('')}${conn.toolNames.length > 8 ? `<span class="muted">${esc(tp('hub.connectors.moreTools', conn.toolNames.length - 8))}</span>` : ''}</div>`
           : ''
+        const toggleLbl = conn.enabled ? t('hub.connectors.disable') : t('hub.connectors.enable')
         return `
           <article class="hub-card">
             <div class="hub-card-head">
               <div class="hub-card-id">
                 ${conn.editable
-                  ? `<button type="button" class="switch" role="switch" aria-checked="${conn.enabled ? 'true' : 'false'}" data-act="conn-toggle" data-id="${esc(conn.id)}" title="${conn.enabled ? 'Disable connector' : 'Enable connector'}"></button>`
+                  ? `<button type="button" class="switch" role="switch" aria-checked="${conn.enabled ? 'true' : 'false'}" data-act="conn-toggle" data-id="${esc(conn.id)}" title="${esc(toggleLbl)}" aria-label="${esc(toggleLbl)}"></button>`
                   : `<span class="hub-status-dot ${conn.status === 'connected' ? 'ok' : conn.enabled ? 'ok' : ''}" title="${esc(statusTxt)}"></span>`}
                 <div class="min-w-0">
                   <div class="hub-card-title-row">
-                    <span class="hub-card-title">${esc(conn.name)}</span>
-                    <span class="badge">${esc(conn.transport.toUpperCase())}</span>
+                    <span class="hub-card-title" dir="auto">${esc(conn.name)}</span>
+                    <span class="badge" dir="ltr">${esc(conn.transport.toUpperCase())}</span>
                     <span class="badge ${conn.source === 'star-code' ? 'info' : ''}">${esc(sourceLabel)}</span>
                     <span class="badge ${statusCls}" title="${esc(conn.statusDetail || statusTxt)}">${esc(statusTxt)}</span>
                   </div>
-                  ${conn.description ? `<p class="hub-card-desc">${esc(conn.description)}</p>` : ''}
+                  ${conn.description ? `<p class="hub-card-desc" dir="auto">${esc(conn.description)}</p>` : ''}
                   ${conn.status === 'error' && conn.statusDetail ? `<div class="hub-meta-line" style="color:var(--tint-danger-fg)">${esc(conn.statusDetail)}</div>` : ''}
-                  ${endpoint ? `<div class="hub-meta-line"><code class="hub-endpoint">${esc(endpoint)}</code></div>` : ''}
+                  ${endpoint ? `<div class="hub-meta-line"><code class="hub-endpoint" dir="ltr">${esc(endpoint)}</code></div>` : ''}
                   ${toolsPreview}
                 </div>
               </div>
               <div class="hub-row-actions">
                 ${conn.editable ? `
-                  <button type="button" class="icon-btn sm" data-act="conn-edit" data-id="${esc(conn.id)}" title="Edit">${icon('edit')}</button>
-                  <button type="button" class="icon-btn sm" data-act="conn-delete" data-id="${esc(conn.id)}" title="Delete">${icon('trash')}</button>
-                ` : `<span class="hub-readonly-tag">Auto-detected</span>`}
+                  <button type="button" class="icon-btn sm" data-act="conn-edit" data-id="${esc(conn.id)}" title="${esc(t('common.edit'))}" aria-label="${esc(t('common.edit'))}">${icon('edit')}</button>
+                  <button type="button" class="icon-btn sm" data-act="conn-delete" data-id="${esc(conn.id)}" title="${esc(t('common.delete'))}" aria-label="${esc(t('common.delete'))}">${icon('trash')}</button>
+                ` : `<span class="hub-readonly-tag">${esc(t('hub.connectors.autoDetected'))}</span>`}
               </div>
             </div>
           </article>`
@@ -777,8 +833,8 @@ export function mountHubView(root) {
     return `
       <div class="hub-inner">
         ${renderHeader('connectors', `
-          <button type="button" class="btn sm btn-ghost" data-act="hub-refresh" ${bucket.loading ? 'disabled' : ''}>${icon('refresh')}<span>Refresh</span></button>
-          <button type="button" class="btn sm btn-light" data-act="conn-new">${icon('plus')}<span>Add connector</span></button>
+          <button type="button" class="btn sm btn-ghost" data-act="hub-refresh" ${bucket.loading ? 'disabled' : ''}>${icon('refresh')}<span>${esc(t('common.refresh'))}</span></button>
+          <button type="button" class="btn sm btn-light" data-act="conn-new">${icon('plus')}<span>${esc(t('hub.connectors.add'))}</span></button>
         `)}
         ${presetsHtml}
         ${formHtml}
@@ -794,21 +850,22 @@ export function mountHubView(root) {
     const pre = editing || bucket.prefill
     const auth = bucket.draftAuth || pre?.authKind || 'key'
 
+    const discoverEmptyHtml = esc(t('hub.ssh.discover.empty', { path: '__SSH_CFG__' })).replace('__SSH_CFG__', '<code dir="ltr">~/.ssh/config</code>')
     const discoverHtml = bucket.discoverOpen ? `
       <div class="hub-card hub-presets-card">
         <div class="hub-card-head">
-          <div class="hub-presets-label">Found in ~/.ssh/config</div>
-          <button type="button" class="icon-btn xs" data-act="ssh-close-discover" title="Close">${icon('x')}</button>
+          <div class="hub-presets-label">${esc(t('hub.ssh.discover.title', { path: '~/.ssh/config' }))}</div>
+          <button type="button" class="icon-btn xs" data-act="ssh-close-discover" title="${esc(t('common.close'))}" aria-label="${esc(t('common.close'))}">${icon('x')}</button>
         </div>
         ${!bucket.discovered.length
-          ? `<div class="hub-meta-line">No non-wildcard Host entries found in <code>~/.ssh/config</code>.</div>`
+          ? `<div class="hub-meta-line">${discoverEmptyHtml}</div>`
           : `<div class="hub-presets-row">
               ${bucket.discovered.map((c, idx) => {
                 const exists = items.some((h) => h.host.toLowerCase() === c.host.toLowerCase() && h.username.toLowerCase() === c.username.toLowerCase())
                 return `<button type="button" class="hub-preset-chip${exists ? ' added' : ''}" data-act="ssh-import-item" data-idx="${idx}">
                   ${icon(exists ? 'check' : 'plus', 'ti-xs')}
                   <span>${esc(c.alias)}</span>
-                  <span class="muted mono">${esc(c.username)}@${esc(c.host)}</span>
+                  <span class="muted mono" dir="ltr">${esc(c.username)}@${esc(c.host)}</span>
                 </button>`
               }).join('')}
             </div>`}
@@ -816,85 +873,85 @@ export function mountHubView(root) {
 
     const formHtml = bucket.formOpen ? `
       <form class="hub-card hub-form" data-form="ssh">
-        <div class="hub-form-title">${editing ? `Edit "${esc(editing.name)}"` : 'Add SSH server'}</div>
+        <div class="hub-form-title">${esc(editing ? t('hub.ssh.form.editTitle', { name: bidi(editing.name) }) : t('hub.ssh.form.addTitle'))}</div>
         <div class="hub-form-grid">
           <label class="field">
-            <span class="field-label">Server name</span>
-            <input class="input" id="ssh-name" name="name" required placeholder="e.g. Production VPS" value="${esc(pre?.name || pre?.alias || '')}" />
+            <span class="field-label">${esc(t('hub.ssh.form.name'))}</span>
+            <input class="input" id="ssh-name" name="name" dir="auto" required placeholder="${esc(t('hub.ssh.form.namePlaceholder'))}" value="${esc(pre?.name || pre?.alias || '')}" />
           </label>
           <label class="field">
-            <span class="field-label">Host or IP address</span>
-            <input class="input mono" name="host" required placeholder="e.g. 203.0.113.10 or vps.example.com" value="${esc(pre?.host || '')}" />
+            <span class="field-label">${esc(t('hub.ssh.form.host'))}</span>
+            <input class="input mono" dir="ltr" name="host" required placeholder="${esc(t('hub.ssh.form.hostPlaceholder'))}" value="${esc(pre?.host || '')}" />
           </label>
           <label class="field">
-            <span class="field-label">Username</span>
-            <input class="input mono" name="username" required placeholder="root" value="${esc(pre?.username || 'root')}" />
+            <span class="field-label">${esc(t('hub.ssh.form.username'))}</span>
+            <input class="input mono" dir="ltr" name="username" required placeholder="root" value="${esc(pre?.username || 'root')}" />
           </label>
           <label class="field">
-            <span class="field-label">Port</span>
-            <input class="input mono" type="number" name="port" min="1" max="65535" value="${esc(pre?.port || 22)}" />
+            <span class="field-label">${esc(t('hub.ssh.form.port'))}</span>
+            <input class="input mono" dir="ltr" type="number" name="port" min="1" max="65535" value="${esc(pre?.port || 22)}" />
           </label>
         </div>
 
         <div class="field">
-          <span class="field-label">Authentication</span>
+          <span class="field-label">${esc(t('hub.ssh.form.auth'))}</span>
           <div class="hub-pill-row">
-            <button type="button" class="hub-pill${auth === 'key' ? ' active' : ''}" data-act="ssh-auth" data-val="key">SSH Key</button>
-            <button type="button" class="hub-pill${auth === 'password' ? ' active' : ''}" data-act="ssh-auth" data-val="password">Password</button>
+            <button type="button" class="hub-pill${auth === 'key' ? ' active' : ''}" data-act="ssh-auth" data-val="key">${esc(t('hub.ssh.auth.key'))}</button>
+            <button type="button" class="hub-pill${auth === 'password' ? ' active' : ''}" data-act="ssh-auth" data-val="password">${esc(t('hub.ssh.auth.password'))}</button>
           </div>
         </div>
 
         ${auth === 'password' ? `
           <div class="hub-form-grid">
             <label class="field">
-              <span class="field-label">Password${editing?.hasPassword ? ' (saved — leave blank to keep)' : ''}</span>
-              <input class="input" type="password" name="password" ${editing?.hasPassword ? '' : 'required'} autocomplete="new-password" placeholder="${editing?.hasPassword ? '••••••••' : 'Server SSH password'}" />
+              <span class="field-label">${esc(editing?.hasPassword ? t('hub.ssh.form.passwordSaved') : t('hub.ssh.auth.password'))}</span>
+              <input class="input" dir="ltr" type="password" name="password" ${editing?.hasPassword ? '' : 'required'} autocomplete="new-password" placeholder="${editing?.hasPassword ? '••••••••' : esc(t('hub.ssh.form.passwordPlaceholder'))}" />
             </label>
             <label class="field">
-              <span class="field-label">Default remote directory (optional)</span>
-              <input class="input mono" name="defaultPath" placeholder="/root or /var/www" value="${esc(pre?.defaultPath || '')}" />
+              <span class="field-label">${esc(t('hub.ssh.form.defaultPath'))}</span>
+              <input class="input mono" dir="ltr" name="defaultPath" placeholder="${esc(t('hub.ssh.form.defaultPathPlaceholder'))}" value="${esc(pre?.defaultPath || '')}" />
             </label>
           </div>
         ` : `
           <div class="hub-form-grid">
             <label class="field">
-              <span class="field-label">Private key path (optional — blank auto-checks ~/.ssh)</span>
-              <input class="input mono" name="privateKeyPath" placeholder="~/.ssh/id_ed25519" value="${esc(pre?.privateKeyPath || '')}" />
+              <span class="field-label">${esc(t('hub.ssh.form.keyPath'))}</span>
+              <input class="input mono" dir="ltr" name="privateKeyPath" placeholder="~/.ssh/id_ed25519" value="${esc(pre?.privateKeyPath || '')}" />
             </label>
             <label class="field">
-              <span class="field-label">Key passphrase${editing?.hasPassphrase ? ' (saved — leave blank to keep)' : ' (optional)'}</span>
-              <input class="input" type="password" name="passphrase" autocomplete="new-password" placeholder="${editing?.hasPassphrase ? '••••••••' : 'Leave empty if unencrypted'}" />
+              <span class="field-label">${esc(editing?.hasPassphrase ? t('hub.ssh.form.passphraseSaved') : t('hub.ssh.form.passphraseOptional'))}</span>
+              <input class="input" dir="ltr" type="password" name="passphrase" autocomplete="new-password" placeholder="${editing?.hasPassphrase ? '••••••••' : esc(t('hub.ssh.form.passphrasePlaceholder'))}" />
             </label>
           </div>
           <label class="field">
-            <span class="field-label">Default remote directory (optional)</span>
-            <input class="input mono" name="defaultPath" placeholder="/root or /var/www" value="${esc(pre?.defaultPath || '')}" />
+            <span class="field-label">${esc(t('hub.ssh.form.defaultPath'))}</span>
+            <input class="input mono" dir="ltr" name="defaultPath" placeholder="${esc(t('hub.ssh.form.defaultPathPlaceholder'))}" value="${esc(pre?.defaultPath || '')}" />
           </label>
         `}
 
         <label class="field">
-          <span class="field-label">Notes (optional)</span>
-          <input class="input" name="notes" placeholder="e.g. Debian 12 Hetzner box hosting Docker apps" value="${esc(pre?.notes || '')}" />
+          <span class="field-label">${esc(t('hub.ssh.form.notes'))}</span>
+          <input class="input" dir="auto" name="notes" placeholder="${esc(t('hub.ssh.form.notesPlaceholder'))}" value="${esc(pre?.notes || '')}" />
         </label>
 
         <div class="hub-form-actions">
-          <button type="button" class="btn sm btn-ghost" data-act="ssh-cancel">Cancel</button>
-          <button type="submit" class="btn sm btn-light">${editing ? 'Save changes' : 'Save server'}</button>
+          <button type="button" class="btn sm btn-ghost" data-act="ssh-cancel">${esc(t('common.cancel'))}</button>
+          <button type="submit" class="btn sm btn-light">${esc(editing ? t('hub.saveChanges') : t('hub.ssh.form.save'))}</button>
         </div>
       </form>` : ''
 
     let listHtml = ''
     if (bucket.loading && !items.length) {
-      listHtml = `<div class="hub-empty"><span class="shimmer-text">Loading SSH servers…</span></div>`
+      listHtml = `<div class="hub-empty"><span class="shimmer-text">${esc(t('hub.ssh.loading'))}</span></div>`
     } else if (!items.length && !bucket.formOpen) {
       listHtml = `
         <div class="hub-empty-card">
           <div class="hub-empty-icon">${icon('server')}</div>
-          <div class="hub-empty-title">Connect your first SSH server</div>
-          <div class="hub-empty-sub">Save VPS or remote machine credentials once. Open live xterm SSH terminals, install packages in one click, or ask the AI agent to run commands and configure services directly.</div>
+          <div class="hub-empty-title">${esc(t('hub.ssh.empty.title'))}</div>
+          <div class="hub-empty-sub">${esc(t('hub.ssh.empty.body'))}</div>
           <div class="hub-empty-actions">
-            <button type="button" class="btn sm btn-ghost" data-act="ssh-discover">${icon('download')}<span>Import ~/.ssh/config</span></button>
-            <button type="button" class="btn sm btn-light" data-act="ssh-new">${icon('plus')}<span>Add server</span></button>
+            <button type="button" class="btn sm btn-ghost" data-act="ssh-discover">${icon('download')}<span>${esc(t('hub.ssh.import'))}</span></button>
+            <button type="button" class="btn sm btn-light" data-act="ssh-new">${icon('plus')}<span>${esc(t('hub.ssh.addServer'))}</span></button>
           </div>
         </div>`
     } else {
@@ -905,33 +962,36 @@ export function mountHubView(root) {
         const installing = bucket.installingId === h.id
         const installRes = bucket.installResults[h.id] || null
         const fpShort = h.hostFingerprint ? `${h.hostFingerprint.slice(0, 22)}…` : ''
+        const installStatus = installRes
+          ? (installRes.exitCode === 0 ? t('hub.ssh.installOk') : t('hub.ssh.exitedWithCode', { code: installRes.exitCode }))
+          : ''
         return `
           <article class="hub-card ssh-card">
             <div class="hub-card-head">
               <div class="min-w-0">
                 <div class="hub-card-title-row">
                   <span class="hub-status-dot ${testRes ? (testRes.ok ? 'ok' : 'err') : (h.lastConnectedAt ? 'ok' : '')}"></span>
-                  <span class="hub-card-title">${esc(h.name)}</span>
-                  <span class="badge">${h.authKind === 'password' ? 'Password' : 'SSH Key'}</span>
+                  <span class="hub-card-title" dir="auto">${esc(h.name)}</span>
+                  <span class="badge">${esc(h.authKind === 'password' ? t('hub.ssh.auth.password') : t('hub.ssh.auth.key'))}</span>
                   ${h.lastPkgManager ? `<span class="badge info">${esc(h.lastPkgManager)}</span>` : ''}
                   ${h.lastOs ? `<span class="badge">${esc(h.lastOs)}</span>` : ''}
                 </div>
                 <div class="hub-meta-line">
-                  <code class="hub-endpoint">${esc(h.username)}@${esc(h.host)}:${esc(h.port)}</code>
-                  ${h.defaultPath ? `<span>· <code class="mono">${esc(h.defaultPath)}</code></span>` : ''}
-                  ${h.lastConnectedAt ? `<span>· Connected ${esc(relTime(h.lastConnectedAt))}</span>` : ''}
-                  ${fpShort ? `<span title="${esc(h.hostFingerprint)}">· Key verified</span>` : ''}
+                  <code class="hub-endpoint" dir="ltr">${esc(h.username)}@${esc(h.host)}:${esc(h.port)}</code>
+                  ${h.defaultPath ? `<span>· <code class="mono" dir="ltr">${esc(h.defaultPath)}</code></span>` : ''}
+                  ${h.lastConnectedAt ? `<span>${esc(t('hub.ssh.connectedAgo', { time: fmtRelTime(h.lastConnectedAt, { short: true }) }))}</span>` : ''}
+                  ${fpShort ? `<span title="${esc(h.hostFingerprint)}">${esc(t('hub.ssh.keyVerified'))}</span>` : ''}
                 </div>
-                ${h.notes ? `<p class="hub-card-desc">${esc(h.notes)}</p>` : ''}
+                ${h.notes ? `<p class="hub-card-desc" dir="auto">${esc(h.notes)}</p>` : ''}
               </div>
               <div class="hub-row-actions">
-                <button type="button" class="btn sm btn-light" data-act="ssh-terminal" data-id="${esc(h.id)}" title="Open interactive SSH terminal">${icon('terminal-2')}<span>Terminal</span></button>
-                <button type="button" class="btn sm btn-quiet" data-act="ssh-install-toggle" data-id="${esc(h.id)}" title="Install packages on server">${icon('download')}<span>Install</span></button>
-                <button type="button" class="btn sm btn-quiet" data-act="ssh-ask-ai" data-id="${esc(h.id)}" title="Start an AI thread connected to this server">${icon('sparkles')}<span>Ask AI</span></button>
-                <button type="button" class="btn sm btn-ghost" data-act="ssh-test" data-id="${esc(h.id)}" ${testing ? 'disabled' : ''}>${icon('refresh')}<span>${testing ? 'Testing…' : 'Test'}</span></button>
-                ${h.hostFingerprint ? `<button type="button" class="icon-btn sm" data-act="ssh-reset-key" data-id="${esc(h.id)}" title="Reset saved host key fingerprint (use if server was rebuilt)">${icon('key')}</button>` : ''}
-                <button type="button" class="icon-btn sm" data-act="ssh-edit" data-id="${esc(h.id)}" title="Edit server">${icon('edit')}</button>
-                <button type="button" class="icon-btn sm" data-act="ssh-delete" data-id="${esc(h.id)}" title="Delete server">${icon('trash')}</button>
+                <button type="button" class="btn sm btn-light" data-act="ssh-terminal" data-id="${esc(h.id)}" title="${esc(t('hub.ssh.terminalTitle'))}">${icon('terminal-2')}<span>${esc(t('hub.ssh.terminal'))}</span></button>
+                <button type="button" class="btn sm btn-quiet" data-act="ssh-install-toggle" data-id="${esc(h.id)}" title="${esc(t('hub.ssh.installTitle'))}">${icon('download')}<span>${esc(t('hub.ssh.install'))}</span></button>
+                <button type="button" class="btn sm btn-quiet" data-act="ssh-ask-ai" data-id="${esc(h.id)}" title="${esc(t('hub.ssh.askAiTitle'))}">${icon('sparkles')}<span>${esc(t('hub.ssh.askAi'))}</span></button>
+                <button type="button" class="btn sm btn-ghost" data-act="ssh-test" data-id="${esc(h.id)}" ${testing ? 'disabled' : ''}>${icon('refresh')}<span>${esc(testing ? t('hub.ssh.testing') : t('hub.ssh.test'))}</span></button>
+                ${h.hostFingerprint ? `<button type="button" class="icon-btn sm" data-act="ssh-reset-key" data-id="${esc(h.id)}" title="${esc(t('hub.ssh.resetKeyTitle'))}" aria-label="${esc(t('hub.ssh.resetKeyTitle'))}">${icon('key')}</button>` : ''}
+                <button type="button" class="icon-btn sm" data-act="ssh-edit" data-id="${esc(h.id)}" title="${esc(t('hub.ssh.edit'))}" aria-label="${esc(t('hub.ssh.edit'))}">${icon('edit')}</button>
+                <button type="button" class="icon-btn sm" data-act="ssh-delete" data-id="${esc(h.id)}" title="${esc(t('hub.ssh.delete'))}" aria-label="${esc(t('hub.ssh.delete'))}">${icon('trash')}</button>
               </div>
             </div>
 
@@ -940,14 +1000,14 @@ export function mountHubView(root) {
                 ${icon(testRes.ok ? 'circle-check' : 'alert-triangle', 'ti-xs')}
                 <div class="min-w-0">
                   <div>${esc(testRes.detail)}</div>
-                  ${testRes.ok && (testRes.uptime || testRes.disk) ? `<div class="ssh-probe-meta">${[testRes.uptime, testRes.disk ? `Disk /: ${testRes.disk}` : ''].filter(Boolean).map(esc).join('  ·  ')}</div>` : ''}
+                  ${testRes.ok && (testRes.uptime || testRes.disk) ? `<div class="ssh-probe-meta">${[testRes.uptime, testRes.disk ? t('hub.ssh.disk', { value: testRes.disk }) : ''].filter(Boolean).map(esc).join('  ·  ')}</div>` : ''}
                 </div>
               </div>` : ''}
 
             ${installOpen ? `
               <div class="ssh-install-panel">
                 <div class="ssh-presets">
-                  <span class="ssh-presets-lbl">Quick install</span>
+                  <span class="ssh-presets-lbl">${esc(t('hub.ssh.quickInstall'))}</span>
                   ${SSH_INSTALL_PRESETS.map((p, idx) => `
                     <button type="button" class="hub-preset-chip" data-act="ssh-install-preset" data-id="${esc(h.id)}" data-idx="${idx}" ${installing ? 'disabled' : ''}>
                       ${icon('plus', 'ti-xs')}<span>${esc(p.label)}</span>
@@ -955,16 +1015,16 @@ export function mountHubView(root) {
                   `).join('')}
                 </div>
                 <form class="ssh-install-form" data-form="ssh-install" data-id="${esc(h.id)}">
-                  <input class="input mono" name="packages" placeholder="Package names separated by spaces (e.g. nginx certbot redis-server)" ${installing ? 'disabled' : ''} required />
-                  <button type="submit" class="btn sm btn-light" ${installing ? 'disabled' : ''}>${icon('download')}<span>${installing ? 'Installing…' : 'Install'}</span></button>
+                  <input class="input mono" dir="ltr" name="packages" placeholder="${esc(t('hub.ssh.packagesPlaceholder'))}" ${installing ? 'disabled' : ''} required />
+                  <button type="submit" class="btn sm btn-light" ${installing ? 'disabled' : ''}>${icon('download')}<span>${esc(installing ? t('hub.ssh.installing') : t('hub.ssh.install'))}</span></button>
                 </form>
                 ${installRes ? `
                   <div class="ssh-output ${installRes.exitCode === 0 ? 'ok' : 'err'}">
                     <div class="ssh-output-head">
-                      <span>${installRes.exitCode === 0 ? 'Installed cleanly' : `Exited with code ${installRes.exitCode}`} · ${esc(Math.round(installRes.durationMs / 100) / 10)}s</span>
-                      <button type="button" class="icon-btn xs" data-act="ssh-clear-output" data-id="${esc(h.id)}" title="Dismiss">${icon('x')}</button>
+                      <span>${esc(t('hub.ssh.installResult', { status: installStatus, duration: fmtDuration(installRes.durationMs) }))}</span>
+                      <button type="button" class="icon-btn xs" data-act="ssh-clear-output" data-id="${esc(h.id)}" title="${esc(t('hub.dismiss'))}" aria-label="${esc(t('hub.dismiss'))}">${icon('x')}</button>
                     </div>
-                    <pre>${esc((installRes.stdout || '') + (installRes.stderr ? (installRes.stdout ? '\n' : '') + installRes.stderr : '') || '(no output)')}</pre>
+                    <pre dir="ltr">${esc((installRes.stdout || '') + (installRes.stderr ? (installRes.stdout ? '\n' : '') + installRes.stderr : '') || t('hub.ssh.noOutput'))}</pre>
                   </div>` : ''}
               </div>` : ''}
           </article>`
@@ -974,9 +1034,9 @@ export function mountHubView(root) {
     return `
       <div class="hub-inner">
         ${renderHeader('ssh', `
-          <button type="button" class="btn sm btn-ghost" data-act="ssh-discover">${icon('download')}<span>Import ~/.ssh/config</span></button>
-          <button type="button" class="btn sm btn-ghost" data-act="hub-refresh" ${bucket.loading ? 'disabled' : ''}>${icon('refresh')}<span>Refresh</span></button>
-          <button type="button" class="btn sm btn-light" data-act="ssh-new">${icon('plus')}<span>Add server</span></button>
+          <button type="button" class="btn sm btn-ghost" data-act="ssh-discover">${icon('download')}<span>${esc(t('hub.ssh.import'))}</span></button>
+          <button type="button" class="btn sm btn-ghost" data-act="hub-refresh" ${bucket.loading ? 'disabled' : ''}>${icon('refresh')}<span>${esc(t('common.refresh'))}</span></button>
+          <button type="button" class="btn sm btn-light" data-act="ssh-new">${icon('plus')}<span>${esc(t('hub.ssh.addServer'))}</span></button>
         `)}
         ${discoverHtml}
         ${formHtml}
@@ -1026,17 +1086,17 @@ export function mountHubView(root) {
         const projectId = String(fd.get('projectId') || '').trim() || null
         const intervalMinutes = local.scheduled.draftInterval || 1440
         const preset = SCHEDULE_PRESETS.find((p) => p.minutes === intervalMinutes)
-        const scheduleLabel = preset ? preset.label : `Every ${intervalMinutes}m`
+        const scheduleLabel = preset ? preset.canonicalLabel : `Every ${intervalMinutes}m`
         if (local.scheduled.editingId) {
           const updated = await api.updateScheduledTask(local.scheduled.editingId, {
             name, prompt, projectId, intervalMinutes, scheduleLabel,
           })
           local.scheduled.items = local.scheduled.items.map((x) => x.id === updated.id ? updated : x)
-          toast('Schedule updated')
+          toast(t('hub.toast.scheduleUpdated'))
         } else {
           const created = await api.createScheduledTask({ name, prompt, projectId, intervalMinutes, scheduleLabel, enabled: true })
           local.scheduled.items = [created, ...local.scheduled.items]
-          toast('Scheduled task created')
+          toast(t('hub.toast.scheduleCreated'))
         }
         local.scheduled.formOpen = false
         local.scheduled.editingId = null
@@ -1058,7 +1118,7 @@ export function mountHubView(root) {
         const updated = await api.updateIdea(id, { notes })
         local.ideas.items = local.ideas.items.map((x) => x.id === updated.id ? updated : x)
         local.ideas.expandedId = null
-        toast('Notes saved')
+        toast(t('hub.toast.notesSaved'))
         render()
       } else if (kind === 'skill-create') {
         const name = String(fd.get('name') || '').trim()
@@ -1068,7 +1128,7 @@ export function mountHubView(root) {
         const created = await api.createSkill({ name, description, content, projectId })
         local.skills.items = [created, ...local.skills.items.filter((x) => x.id !== created.id)]
         local.skills.formOpen = false
-        toast(`Saved skill "${created.name}"`)
+        toast(t('hub.toast.skillSaved', { name: bidi(created.name) }))
         render()
       } else if (kind === 'connector') {
         const name = String(fd.get('name') || '').trim()
@@ -1095,7 +1155,7 @@ export function mountHubView(root) {
         local.connectors.formOpen = false
         local.connectors.editingId = null
         local.connectors.prefill = null
-        toast(`Saved connector "${saved.name}"`)
+        toast(t('hub.toast.connectorSaved', { name: bidi(saved.name) }))
         render()
       } else if (kind === 'ssh') {
         const name = String(fd.get('name') || '').trim()
@@ -1121,7 +1181,7 @@ export function mountHubView(root) {
         local.ssh.formOpen = false
         local.ssh.editingId = null
         local.ssh.prefill = null
-        toast(`Saved SSH server "${saved.name}"`, 'ok')
+        toast(t('hub.toast.sshSaved', { name: bidi(saved.name) }), 'ok')
         render()
       } else if (kind === 'ssh-install') {
         const hostId = form.dataset.id
@@ -1133,15 +1193,15 @@ export function mountHubView(root) {
         try {
           const res = await api.installSshPackages(hostId, pkgs, true)
           local.ssh.installResults[hostId] = res
-          if (res.exitCode === 0) toast(`Installed ${pkgs.join(', ')}`, 'ok')
-          else toast(`Install exited with code ${res.exitCode}`, 'error')
+          if (res.exitCode === 0) toast(t('hub.toast.installed', { packages: bidi(pkgs.join(', ')) }), 'ok')
+          else toast(t('hub.toast.installExited', { code: res.exitCode }), 'error')
         } finally {
           local.ssh.installingId = null
           render()
         }
       }
     } catch (err) {
-      toast(err.message || 'Action failed', 'error')
+      toast(err.message || t('hub.toast.actionFailed'), 'error')
     }
   })
 
@@ -1168,13 +1228,13 @@ export function mountHubView(root) {
           const current = hidden?.value || local.ideas.draftTag
           openDropdown(
             btn,
-            IDEA_TAGS.map((t) => ({ value: t, label: t })),
+            IDEA_TAGS.map((tag) => ({ value: tag, label: ideaTagLabel(tag) })),
             current,
-            (val) => {
+            (val, it) => {
               local.ideas.draftTag = val
               if (hidden) hidden.value = val
               const lbl = btn.querySelector('.label')
-              if (lbl) lbl.textContent = val
+              if (lbl) lbl.textContent = it.label
             },
             { align: 'end' }
           )
@@ -1186,7 +1246,7 @@ export function mountHubView(root) {
           const current = hidden?.value || ''
           openDropdown(
             btn,
-            projectDropdownItems('No project'),
+            projectDropdownItems(t('hub.project.none')),
             current,
             (val, it) => {
               local.ideas.draftProjectId = val
@@ -1204,7 +1264,7 @@ export function mountHubView(root) {
           const current = hidden?.value || ''
           openDropdown(
             btn,
-            projectDropdownItems('Default / No project'),
+            projectDropdownItems(t('hub.project.defaultNone')),
             current,
             (val, it) => {
               if (hidden) hidden.value = val
@@ -1220,7 +1280,7 @@ export function mountHubView(root) {
           const current = hidden?.value || ''
           openDropdown(
             btn,
-            projectDropdownItems('Star Code custom skills (all projects)', '(.agents/skills)'),
+            projectDropdownItems(t('hub.skills.form.locationGlobal'), '(.agents/skills)'),
             current,
             (val, it) => {
               if (hidden) hidden.value = val
@@ -1241,6 +1301,7 @@ export function mountHubView(root) {
           break
         case 'pr-review-branch': {
           const branch = btn.dataset.branch || 'current branch'
+          // i18n-ignore: model-facing
           draftInNewThread(
             btn.dataset.pid || null,
             `Review my changes on branch "${branch}". Check for bugs, edge cases, missing tests, and code quality issues.`
@@ -1251,6 +1312,7 @@ export function mountHubView(root) {
           const num = btn.dataset.num
           const title = btn.dataset.title || ''
           const branch = btn.dataset.branch || ''
+          // i18n-ignore: model-facing
           draftInNewThread(
             btn.dataset.pid || null,
             `Review pull request #${num} ("${title}"${branch ? `, branch ${branch}` : ''}). Summarize the diff, highlight risks or regressions, and suggest concrete improvements.`
@@ -1276,19 +1338,19 @@ export function mountHubView(root) {
           render()
           break
         case 'sched-edit': {
-          const t = local.scheduled.items.find((x) => x.id === id)
-          if (!t) break
+          const task = local.scheduled.items.find((x) => x.id === id)
+          if (!task) break
           local.scheduled.formOpen = true
-          local.scheduled.editingId = t.id
-          local.scheduled.draftInterval = t.intervalMinutes
+          local.scheduled.editingId = task.id
+          local.scheduled.draftInterval = task.intervalMinutes
           render()
           root.querySelector('#sched-name')?.focus()
           break
         }
         case 'sched-toggle': {
-          const t = local.scheduled.items.find((x) => x.id === id)
-          if (!t) break
-          const updated = await api.updateScheduledTask(id, { enabled: !t.enabled })
+          const task = local.scheduled.items.find((x) => x.id === id)
+          if (!task) break
+          const updated = await api.updateScheduledTask(id, { enabled: !task.enabled })
           local.scheduled.items = local.scheduled.items.map((x) => x.id === updated.id ? updated : x)
           render()
           break
@@ -1302,7 +1364,7 @@ export function mountHubView(root) {
             local.scheduled.items = local.scheduled.items.map((x) => x.id === res.task.id ? res.task : x)
           }
           if (res.threadId) {
-            toast('Scheduled run started')
+            toast(t('hub.toast.runStarted'))
             openThread(res.threadId)
           } else {
             render()
@@ -1312,22 +1374,23 @@ export function mountHubView(root) {
         case 'sched-delete':
           await api.deleteScheduledTask(id)
           local.scheduled.items = local.scheduled.items.filter((x) => x.id !== id)
-          toast('Scheduled task deleted')
+          toast(t('hub.toast.scheduleDeleted'))
           render()
           break
         case 'sched-template': {
           const tpl = SCHEDULE_TEMPLATES[Number(btn.dataset.idx)]
           if (!tpl) break
+          const tplName = t(tpl.nameKey)
           const created = await api.createScheduledTask({
-            name: tpl.name,
-            prompt: tpl.prompt,
+            name: tplName,
+            prompt: t(tpl.promptKey),
             projectId: state.projects[0]?.id || null,
             intervalMinutes: tpl.intervalMinutes,
-            scheduleLabel: tpl.scheduleLabel,
+            scheduleLabel: tpl.canonicalScheduleLabel,
             enabled: true,
           })
           local.scheduled.items = [created, ...local.scheduled.items]
-          toast(`Added "${tpl.name}"`)
+          toast(t('hub.toast.templateAdded', { name: bidi(tplName) }))
           render()
           break
         }
@@ -1395,6 +1458,7 @@ export function mountHubView(root) {
         case 'skill-use': {
           const sk = local.skills.items.find((x) => x.id === id)
           if (!sk) break
+          // i18n-ignore: model-facing
           draftInNewThread(
             state.projects[0]?.id || null,
             `Use the "${sk.name}" skill (${sk.path}) to `
@@ -1409,7 +1473,7 @@ export function mountHubView(root) {
         case 'skill-delete':
           await api.deleteSkill(id)
           local.skills.items = local.skills.items.filter((x) => x.id !== id)
-          toast('Skill removed')
+          toast(t('hub.toast.skillRemoved'))
           render()
           break
 
@@ -1474,7 +1538,7 @@ export function mountHubView(root) {
         case 'conn-delete':
           await api.deleteConnector(id)
           local.connectors.items = local.connectors.items.filter((x) => x.id !== id)
-          toast('Connector deleted')
+          toast(t('hub.toast.connectorDeleted'))
           render()
           break
 
@@ -1538,7 +1602,7 @@ export function mountHubView(root) {
           state.sshHosts = local.ssh.items
           delete local.ssh.testResults[id]
           delete local.ssh.installResults[id]
-          toast('SSH server removed')
+          toast(t('hub.toast.sshRemoved'))
           render()
           break
         }
@@ -1559,7 +1623,7 @@ export function mountHubView(root) {
           const updated = await api.resetSshHostKey(id)
           local.ssh.items = local.ssh.items.map((x) => x.id === updated.id ? updated : x)
           delete local.ssh.testResults[id]
-          toast(`Cleared saved host key for "${updated.name}"`, 'ok')
+          toast(t('hub.toast.hostKeyCleared', { name: bidi(updated.name) }), 'ok')
           render()
           break
         }
@@ -1568,7 +1632,7 @@ export function mountHubView(root) {
           if (!h) break
           const ctrl = getTerminalController()
           if (ctrl?.openSshTab) ctrl.openSshTab(h)
-          else toast('Terminal is not ready yet', 'error')
+          else toast(t('hub.toast.terminalNotReady'), 'error')
           break
         }
         case 'ssh-install-toggle':
@@ -1584,8 +1648,8 @@ export function mountHubView(root) {
           try {
             const res = await api.installSshPackages(id, preset.pkgs, true)
             local.ssh.installResults[id] = res
-            if (res.exitCode === 0) toast(`Installed ${preset.label}`, 'ok')
-            else toast(`${preset.label} install exited with code ${res.exitCode}`, 'error')
+            if (res.exitCode === 0) toast(t('hub.toast.installed', { packages: bidi(preset.label) }), 'ok')
+            else toast(t('hub.toast.presetInstallExited', { name: bidi(preset.label), code: res.exitCode }), 'error')
           } finally {
             local.ssh.installingId = null
             render()
@@ -1599,6 +1663,7 @@ export function mountHubView(root) {
         case 'ssh-ask-ai': {
           const h = (local.ssh.items.length ? local.ssh.items : state.sshHosts).find((x) => x.id === id)
           if (!h) break
+          // i18n-ignore: model-facing
           draftInNewThread(null, `Connect to my SSH server "${h.name}" (${h.username}@${h.host}:${h.port}) using the SSH tools and `)
           break
         }
@@ -1608,7 +1673,7 @@ export function mountHubView(root) {
       }
     } catch (err) {
       local.scheduled.runningId = null
-      toast(err.message || 'Action failed', 'error')
+      toast(err.message || t('hub.toast.actionFailed'), 'error')
       render()
     }
   })
@@ -1630,6 +1695,24 @@ export function mountHubView(root) {
     local.ssh.items = state.sshHosts || []
     local.ssh.loaded = true
     if (currentHub() === 'ssh') render()
+  })
+
+  on('locale', () => {
+    if (!currentHub()) return
+    const prevScroll = root.scrollTop
+    const activeEl = document.activeElement
+    const wasIdeaSearch = activeEl?.matches?.('[data-idea-search]')
+    const wasSkillSearch = activeEl?.matches?.('[data-skill-search]')
+    const selStart = (wasIdeaSearch || wasSkillSearch) ? activeEl.selectionStart : null
+    render()
+    root.scrollTop = prevScroll
+    if (wasIdeaSearch) {
+      const inp = root.querySelector('[data-idea-search]')
+      if (inp) { inp.focus(); try { inp.setSelectionRange(selStart, selStart) } catch {} }
+    } else if (wasSkillSearch) {
+      const inp = root.querySelector('[data-skill-search]')
+      if (inp) { inp.focus(); try { inp.setSelectionRange(selStart, selStart) } catch {} }
+    }
   })
 
   if (currentHub()) {

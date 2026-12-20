@@ -5,6 +5,7 @@
 import { state, on, setUI, contextCwd, saveJSON } from '../core/store.js'
 import { api } from '../core/api.js'
 import { icon, esc, el, basename, clamp, copyText, openDropdown, armed, toast } from '../core/util.js'
+import { t, fmtNumber } from '../core/i18n.js'
 
 const XTERM_THEME = {
   background: '#0b0b0b',
@@ -40,7 +41,7 @@ export function getTerminalController() {
 export function mountTerminalDrawer(root) {
   let shells = [
     { id: 'powershell', label: 'PowerShell' },
-    { id: 'cmd', label: 'Command Prompt' },
+    { id: 'cmd', label: t('terminal.shell.cmd'), fallbackCmd: true },
   ]
   let defaultShell = 'powershell'
   let nextTabNum = 1
@@ -53,31 +54,68 @@ export function mountTerminalDrawer(root) {
   })()
   let drawerHeight = clamp(savedHeight, 170, Math.max(300, Math.round(innerHeight * 0.75)))
 
+  const clearShortcut = () => `${t('settings.keys.ctrl')}+L`
+  const closeShortcut = () => `${t('settings.keys.ctrl')}+\``
+
   root.innerHTML = `
-    <div class="term-resizer" data-resizer title="Drag to resize terminal"></div>
+    <div class="term-resizer" data-resizer title="${esc(t('terminal.resizeTitle'))}"></div>
     <div class="term-head">
-      <div class="term-tabs" data-tabs role="tablist" aria-label="Terminal sessions"></div>
+      <div class="term-tabs" data-tabs role="tablist" aria-label="${esc(t('terminal.sessionsAria'))}"></div>
       <div class="term-new-group">
-        <button type="button" class="icon-btn xs" data-act="new" title="New terminal tab" aria-label="New terminal tab">${icon('plus')}</button>
-        <button type="button" class="icon-btn xs" data-act="shell-menu" title="Choose shell" aria-label="Choose shell">${icon('chevron-down')}</button>
+        <button type="button" class="icon-btn xs" data-act="new" title="${esc(t('terminal.newTab'))}" aria-label="${esc(t('terminal.newTab'))}">${icon('plus')}</button>
+        <button type="button" class="icon-btn xs" data-act="shell-menu" title="${esc(t('terminal.chooseShell'))}" aria-label="${esc(t('terminal.chooseShell'))}">${icon('chevron-down')}</button>
       </div>
       <span class="grow"></span>
-      <span class="term-cwd truncate" data-cwd></span>
+      <span class="term-cwd truncate" data-cwd dir="ltr"></span>
       <div class="term-controls">
-        <button type="button" class="icon-btn xs" data-act="clear" title="Clear terminal (Ctrl+L)" aria-label="Clear terminal">${icon('trash')}</button>
-        <button type="button" class="icon-btn xs" data-act="restart" title="Restart shell" aria-label="Restart shell">${icon('refresh')}</button>
-        <button type="button" class="icon-btn xs" data-act="expand" title="Expand height" aria-label="Toggle terminal height">${icon('arrow-up')}</button>
-        <button type="button" class="icon-btn xs" data-act="close" title="Close terminal (Ctrl+\`)" aria-label="Close terminal">${icon('x')}</button>
+        <button type="button" class="icon-btn xs" data-act="clear" title="${esc(t('terminal.clearTitle', { shortcut: clearShortcut() }))}" aria-label="${esc(t('terminal.clear'))}">${icon('trash')}</button>
+        <button type="button" class="icon-btn xs" data-act="restart" title="${esc(t('terminal.restart'))}" aria-label="${esc(t('terminal.restart'))}">${icon('refresh')}</button>
+        <button type="button" class="icon-btn xs" data-act="expand" title="${esc(t('terminal.expandHeight'))}" aria-label="${esc(t('terminal.toggleHeightAria'))}">${icon('arrow-up')}</button>
+        <button type="button" class="icon-btn xs" data-act="close" title="${esc(t('terminal.closeTitle', { shortcut: closeShortcut() }))}" aria-label="${esc(t('terminal.close'))}">${icon('x')}</button>
       </div>
     </div>
-    <div class="term-stage" data-stage></div>
+    <div class="term-stage" data-stage dir="ltr"></div>
   `
 
   const resizer = root.querySelector('[data-resizer]')
   const tabsBar = root.querySelector('[data-tabs]')
   const stage = root.querySelector('[data-stage]')
   const cwdEl = root.querySelector('[data-cwd]')
+  const newBtn = root.querySelector('[data-act="new"]')
+  const shellMenuBtn = root.querySelector('[data-act="shell-menu"]')
+  const clearBtn = root.querySelector('[data-act="clear"]')
+  const restartBtn = root.querySelector('[data-act="restart"]')
   const expandBtn = root.querySelector('[data-act="expand"]')
+  const closeBtn = root.querySelector('[data-act="close"]')
+
+  function applyLocaleChrome() {
+    if (resizer) resizer.title = t('terminal.resizeTitle')
+    tabsBar?.setAttribute('aria-label', t('terminal.sessionsAria'))
+    if (newBtn) {
+      newBtn.title = t('terminal.newTab')
+      newBtn.setAttribute('aria-label', t('terminal.newTab'))
+    }
+    if (shellMenuBtn) {
+      shellMenuBtn.title = t('terminal.chooseShell')
+      shellMenuBtn.setAttribute('aria-label', t('terminal.chooseShell'))
+    }
+    if (clearBtn) {
+      clearBtn.title = t('terminal.clearTitle', { shortcut: clearShortcut() })
+      clearBtn.setAttribute('aria-label', t('terminal.clear'))
+    }
+    if (restartBtn) {
+      restartBtn.title = t('terminal.restart')
+      restartBtn.setAttribute('aria-label', t('terminal.restart'))
+    }
+    if (expandBtn) {
+      expandBtn.title = expanded ? t('terminal.restoreHeight') : t('terminal.expandHeight')
+      expandBtn.setAttribute('aria-label', t('terminal.toggleHeightAria'))
+    }
+    if (closeBtn) {
+      closeBtn.title = t('terminal.closeTitle', { shortcut: closeShortcut() })
+      closeBtn.setAttribute('aria-label', t('terminal.close'))
+    }
+  }
 
   api.terminalShells().then((list) => {
     if (Array.isArray(list) && list.length) {
@@ -104,7 +142,7 @@ export function mountTerminalDrawer(root) {
       root.style.height = `${clamp(drawerHeight, 170, cap)}px`
     }
     expandBtn.classList.toggle('is-expanded', expanded)
-    expandBtn.title = expanded ? 'Restore height' : 'Expand height'
+    expandBtn.title = expanded ? t('terminal.restoreHeight') : t('terminal.expandHeight')
   }
 
   function fitActive() {
@@ -184,11 +222,11 @@ export function mountTerminalDrawer(root) {
         }
       } else if (msg.type === 'exit') {
         tab.alive = false
-        tab.term.write(`\r\n\x1b[90m[Process exited with code ${msg.code ?? 0} — press Enter to restart]\x1b[0m\r\n`)
+        tab.term.write(`\r\n\x1b[90m${t('terminal.status.exited', { code: msg.code ?? 0 })}\x1b[0m\r\n`)
         renderTabs()
       } else if (msg.type === 'error') {
         tab.alive = false
-        tab.term.write(`\r\n\x1b[31m${msg.message || 'Terminal error'}\x1b[0m\r\n`)
+        tab.term.write(`\r\n\x1b[31m${msg.message || t('terminal.status.error')}\x1b[0m\r\n`)
         renderTabs()
       }
     })
@@ -199,7 +237,7 @@ export function mountTerminalDrawer(root) {
       tab.alive = false
       tab.ws = null
       if (wasAlive) {
-        tab.term.write('\r\n\x1b[90m[Disconnected — press Enter to reconnect]\x1b[0m\r\n')
+        tab.term.write(`\r\n\x1b[90m${t('terminal.status.disconnected')}\x1b[0m\r\n`)
       }
       renderTabs()
     })
@@ -232,7 +270,7 @@ export function mountTerminalDrawer(root) {
 
   function createTab({ shellId = null, cwd = contextCwd(), initialCommand = null, sshHost = null } = {}) {
     if (!window.Terminal || !window.FitAddon) {
-      toast('xterm.js assets failed to load', 'error')
+      toast(t('terminal.toast.assetsFailed'), 'error')
       return null
     }
     const prefs = termPrefs()
@@ -240,7 +278,7 @@ export function mountTerminalDrawer(root) {
     const id = `term-${Date.now()}-${nextTabNum}`
     const num = nextTabNum++
     const shellMeta = shells.find((s) => s.id === chosenShell) || shells[0]
-    const pane = el(`<div class="term-pane" data-pane="${esc(id)}"></div>`)
+    const pane = el(`<div class="term-pane" data-pane="${esc(id)}" dir="ltr"></div>`)
     stage.appendChild(pane)
 
     const term = new window.Terminal({
@@ -273,7 +311,9 @@ export function mountTerminalDrawer(root) {
       num,
       sshHostId: sshHost ? sshHost.id : null,
       shellId: sshHost ? null : (shellMeta?.id || chosenShell),
-      label: sshHost ? `${sshHost.username}@${sshHost.name}` : (shellMeta?.label || 'PowerShell'),
+      label: sshHost
+        ? `${sshHost.username}@${sshHost.name}`
+        : (shellMeta?.fallbackCmd ? t('terminal.shell.cmd') : (shellMeta?.label || 'PowerShell')),
       cwd: sshHost ? `ssh://${sshHost.username}@${sshHost.host}:${sshHost.port}` : (cwd || null),
       el: pane,
       term,
@@ -283,15 +323,17 @@ export function mountTerminalDrawer(root) {
       pendingCmds: initialCommand ? [initialCommand] : [],
     }
     if (sshHost) {
-      term.write(`\x1b[90mConnecting to ${sshHost.username}@${sshHost.host}:${sshHost.port}…\x1b[0m\r\n`)
+      term.write(`\x1b[90m${t('terminal.status.connecting', { target: `${sshHost.username}@${sshHost.host}:${sshHost.port}` })}\x1b[0m\r\n`)
     }
 
     // Smart clipboard shortcuts: Ctrl+C copies when text is selected, otherwise sends real SIGINT.
+    // Match both ev.key and physical ev.code so shortcuts work on Arabic/CJK/non-Latin layouts.
     term.attachCustomKeyEventHandler((ev) => {
       if (ev.type !== 'keydown') return true
       const mod = ev.ctrlKey || ev.metaKey
       const k = ev.key.toLowerCase()
-      if (mod && !ev.altKey && k === 'c' && (ev.shiftKey || term.hasSelection())) {
+      const code = ev.code
+      if (mod && !ev.altKey && (k === 'c' || code === 'KeyC') && (ev.shiftKey || term.hasSelection())) {
         const text = term.getSelection()
         if (text) {
           copyText(text)
@@ -300,19 +342,19 @@ export function mountTerminalDrawer(root) {
         }
         return !ev.shiftKey
       }
-      if (mod && !ev.altKey && k === 'v') {
+      if (mod && !ev.altKey && (k === 'v' || code === 'KeyV')) {
         const socket = tab.ws
         navigator.clipboard?.readText?.().then((txt) => {
           if (txt && socket === tab.ws && tab.alive) term.paste(txt)
         }).catch(() => {})
         return false
       }
-      if (mod && !ev.shiftKey && !ev.altKey && k === 'l') {
+      if (mod && !ev.shiftKey && !ev.altKey && (k === 'l' || code === 'KeyL')) {
         term.clear()
         return false
       }
       // Allow global Ctrl+K palette and Ctrl+` toggle to bubble out of xterm.
-      if (mod && !ev.shiftKey && !ev.altKey && (k === 'k' || ev.key === '`' || ev.code === 'Backquote')) {
+      if (mod && !ev.shiftKey && !ev.altKey && (k === 'k' || code === 'KeyK' || ev.key === '`' || code === 'Backquote')) {
         return false
       }
       return true
@@ -384,41 +426,47 @@ export function mountTerminalDrawer(root) {
   }
 
   function restartActive() {
-    const t = activeTab()
-    if (!t) { createTab(); return }
-    if (!t.sshHostId) t.cwd = contextCwd() || t.cwd
-    t.term.reset()
-    if (t.sshHostId) t.term.write(`\x1b[90mReconnecting to ${t.label}…\x1b[0m\r\n`)
-    connectTab(t)
-    t.term.focus()
+    const tab = activeTab()
+    if (!tab) { createTab(); return }
+    if (!tab.sshHostId) tab.cwd = contextCwd() || tab.cwd
+    tab.term.reset()
+    if (tab.sshHostId) tab.term.write(`\x1b[90m${t('terminal.status.reconnecting', { target: tab.label })}\x1b[0m\r\n`)
+    connectTab(tab)
+    tab.term.focus()
   }
 
   function clearActive() {
-    const t = activeTab()
-    if (!t) return
-    t.term.clear()
-    t.term.focus()
+    const tab = activeTab()
+    if (!tab) return
+    tab.term.clear()
+    tab.term.focus()
   }
 
   function renderTabs() {
-    tabsBar.innerHTML = tabs.map((t) => `
-      <div class="term-tab${t.id === activeId ? ' active' : ''}" data-tab="${esc(t.id)}" role="tab" aria-selected="${t.id === activeId}" tabindex="0">
-        ${icon(t.sshHostId ? 'server' : 'terminal-2', 'ti-xs')}
-        <span class="truncate">${esc(t.label)}${tabs.length > 1 && !t.sshHostId ? ` ${t.num}` : ''}</span>
-        <button type="button" class="term-tab-x" data-close-tab="${esc(t.id)}" title="Close tab" aria-label="Close tab">${icon('x', 'ti-xs')}</button>
-      </div>`).join('')
+    const closeLbl = t('terminal.closeTab')
+    tabsBar.innerHTML = tabs.map((tab) => {
+      const displayLabel = tabs.length > 1 && !tab.sshHostId
+        ? t('terminal.tab.numbered', { label: tab.label, n: fmtNumber(tab.num) })
+        : tab.label
+      return `
+      <div class="term-tab${tab.id === activeId ? ' active' : ''}" data-tab="${esc(tab.id)}" role="tab" aria-selected="${tab.id === activeId}" tabindex="0">
+        ${icon(tab.sshHostId ? 'server' : 'terminal-2', 'ti-xs')}
+        <span class="truncate" dir="ltr">${esc(displayLabel)}</span>
+        <button type="button" class="term-tab-x" data-close-tab="${esc(tab.id)}" title="${esc(closeLbl)}" aria-label="${esc(closeLbl)}">${icon('x', 'ti-xs')}</button>
+      </div>`
+    }).join('')
   }
 
   function renderCwd() {
-    const t = activeTab()
-    if (t?.sshHostId) {
-      cwdEl.textContent = t.cwd || t.label
-      cwdEl.title = t.cwd || t.label
+    const tab = activeTab()
+    if (tab?.sshHostId) {
+      cwdEl.textContent = tab.cwd || tab.label
+      cwdEl.title = tab.cwd || tab.label
       return
     }
-    const p = t?.cwd || contextCwd() || ''
+    const p = tab?.cwd || contextCwd() || ''
     cwdEl.textContent = p ? basename(p) || p : '~'
-    cwdEl.title = p || 'Daemon working directory'
+    cwdEl.title = p || t('terminal.cwdFallbackTitle')
   }
 
   // Click handlers
@@ -450,13 +498,15 @@ export function mountTerminalDrawer(root) {
       applyHeight()
       requestAnimationFrame(fitActive)
     } else if (act === 'shell-menu') {
+      const localGroup = t('terminal.menu.localShells')
+      const sshGroup = t('terminal.menu.sshServers')
       const items = [
-        ...shells.map((s) => ({ value: `shell:${s.id}`, label: s.label, group: 'Local shells' })),
+        ...shells.map((s) => ({ value: `shell:${s.id}`, label: s.fallbackCmd ? t('terminal.shell.cmd') : s.label, group: localGroup })),
         ...(state.sshHosts || []).map((h) => ({
           value: `ssh:${h.id}`,
           label: h.name,
           sub: `${h.username}@${h.host}:${h.port}`,
-          group: 'SSH servers',
+          group: sshGroup,
         })),
       ]
       const curVal = activeTab()?.sshHostId
@@ -536,6 +586,12 @@ export function mountTerminalDrawer(root) {
   on('route', renderCwd)
   on('active', renderCwd)
   on('settings', applyTerminalSettings)
+  on('locale', () => {
+    applyLocaleChrome()
+    renderTabs()
+    renderCwd()
+    requestAnimationFrame(fitActive)
+  })
   on('terminal:exec', ({ command, cwd }) => {
     if (!command) return
     let t = activeTab()

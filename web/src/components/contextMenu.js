@@ -2,13 +2,14 @@
 // replacing the browser/WebView2 native menu with frame-aware actions.
 
 import {
-  state, setUI, emit, threadById, projectById, activeSummary, contextProject, contextCwd,
+  state, on, setUI, emit, threadById, projectById, activeSummary, contextProject, contextCwd,
 } from '../core/store.js'
 import {
   newThread, openThread, settleThread, reopenThread, deleteThread, deleteProject,
   openExplorer, fileManagerName, openSettings, toggleUI, decide,
 } from '../core/actions.js'
 import { icon, esc, el, clamp, copyText, closePopover, toast } from '../core/util.js'
+import { t, isRTL, bidi } from '../core/i18n.js'
 import { openAddProject, openEditProject } from './modals/addProject.js'
 import { openUsageModal } from './modals/usageModal.js'
 import { getTerminalController } from './terminal.js'
@@ -71,7 +72,7 @@ async function pasteIntoField(field) {
     if (text) insertTextIntoField(field, text)
   } catch {
     field.focus()
-    try { document.execCommand('paste') } catch { toast('Clipboard read blocked', 'error') }
+    try { document.execCommand('paste') } catch { toast(t('ctx.toast.clipboardBlocked'), 'error') }
   }
 }
 
@@ -104,11 +105,11 @@ function buildItems(target) {
       : sel.length > 0
     const ro = editable.readOnly || editable.disabled
 
-    add('Cut', 'copy', () => isField ? cutSelectionFromField(editable) : document.execCommand('cut'), { kbd: 'Ctrl+X', disabled: !hasSel || ro })
-    add('Copy', 'copy', () => copyText(hasSel ? (isField ? editable.value.slice(editable.selectionStart, editable.selectionEnd) : sel) : ''), { kbd: 'Ctrl+C', disabled: !hasSel })
-    add('Paste', 'file-text', () => pasteIntoField(editable), { kbd: 'Ctrl+V', disabled: ro })
+    add(t('ctx.edit.cut'), 'copy', () => isField ? cutSelectionFromField(editable) : document.execCommand('cut'), { kbd: 'Ctrl+X', disabled: !hasSel || ro })
+    add(t('common.copy'), 'copy', () => copyText(hasSel ? (isField ? editable.value.slice(editable.selectionStart, editable.selectionEnd) : sel) : ''), { kbd: 'Ctrl+C', disabled: !hasSel })
+    add(t('common.paste'), 'file-text', () => pasteIntoField(editable), { kbd: 'Ctrl+V', disabled: ro })
     sep()
-    add('Select all', 'check', () => {
+    add(t('common.selectAll'), 'check', () => {
       editable.focus()
       if (isField) editable.select()
       else {
@@ -122,15 +123,15 @@ function buildItems(target) {
 
     if (editable.id === 'composer-input') {
       sep()
-      add('Reference file (@path)', 'paperclip', () => emit('composer:insert', '@'))
+      add(t('ctx.composer.referenceFile'), 'paperclip', () => emit('composer:insert', '@'))
       if (editable.value.trim()) {
-        add('Clear draft', 'trash', () => {
+        add(t('ctx.composer.clearDraft'), 'trash', () => {
           editable.value = ''
           editable.dispatchEvent(new Event('input', { bubbles: true }))
           editable.focus()
         })
       }
-      add('Manage providers…', 'cpu', () => openSettings('providers'))
+      add(t('ctx.composer.manageProviders'), 'cpu', () => openSettings('providers'))
     }
     return items
   }
@@ -139,34 +140,34 @@ function buildItems(target) {
   const link = target.closest('a[href]')
   if (link) {
     const href = link.href
-    add('Open link', 'arrow-up', () => window.open(href, '_blank', 'noopener,noreferrer'))
-    add('Copy link address', 'copy', () => copyText(href).then(() => toast('Link copied', 'ok', 1800)))
+    add(t('ctx.link.open'), 'arrow-up', () => window.open(href, '_blank', 'noopener,noreferrer'))
+    add(t('ctx.link.copyAddress'), 'copy', () => copyText(href).then(() => toast(t('ctx.toast.linkCopied'), 'ok', 1800)))
     sep()
   }
 
   // 3. Sidebar: Thread row
   const threadRow = target.closest('.thread-row[data-id]')
   if (threadRow) {
-    const t = threadById(threadRow.dataset.id)
-    if (t) {
-      labelRow(t.title || 'Thread')
-      add('Open thread', 'message', () => openThread(t.id))
-      add('Rename thread', 'edit', () => {
-        openThread(t.id).then(() => {
+    const th = threadById(threadRow.dataset.id)
+    if (th) {
+      labelRow(th.title || t('ctx.thread.fallbackLabel'))
+      add(t('ctx.thread.open'), 'message', () => openThread(th.id))
+      add(t('ctx.thread.rename'), 'edit', () => {
+        openThread(th.id).then(() => {
           setTimeout(() => {
             const node = document.querySelector('#topbar .crumb-title')
             if (node) node.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
           }, 80)
         })
       })
-      add('Copy title', 'copy', () => copyText(t.title || '').then(() => toast('Title copied', 'ok', 1600)))
+      add(t('ctx.thread.copyTitle'), 'copy', () => copyText(th.title || '').then(() => toast(t('ctx.toast.titleCopied'), 'ok', 1600)))
       sep()
-      if (t.status === 'settled') {
-        add('Reopen thread', 'arrow-back-up', () => reopenThread(t.id))
+      if (th.status === 'settled') {
+        add(t('ctx.thread.reopen'), 'arrow-back-up', () => reopenThread(th.id))
       } else {
-        add('Settle thread', 'archive', () => settleThread(t.id))
+        add(t('ctx.thread.settle'), 'archive', () => settleThread(th.id))
       }
-      add('Delete thread', 'trash', () => deleteThread(t.id), { danger: true })
+      add(t('ctx.thread.delete'), 'trash', () => deleteThread(th.id), { danger: true })
       return items
     }
   }
@@ -176,28 +177,28 @@ function buildItems(target) {
   if (projRow) {
     const pid = projRow.closest('[data-pid]')?.dataset.pid || ''
     const p = pid ? projectById(pid) : null
-    labelRow(p ? p.name : 'No project')
-    add(`New thread${p ? ` in ${p.name}` : ''}`, 'plus', () => newThread(p ? p.id : null))
+    labelRow(p ? p.name : t('common.noProject'))
+    add(p ? t('ctx.project.newThreadIn', { name: bidi(p.name) }) : t('common.newThread'), 'plus', () => newThread(p ? p.id : null))
     if (p) {
-      add('Edit project & icon…', 'edit', () => openEditProject(p))
-      add(`Open in ${fileManagerName()}`, 'folder-open', () => openExplorer(p.path))
-      add('Copy folder path', 'copy', () => copyText(p.path).then(() => toast('Path copied', 'ok', 1600)))
+      add(t('ctx.project.edit'), 'edit', () => openEditProject(p))
+      add(t('common.openInFileManager', { app: fileManagerName() }), 'folder-open', () => openExplorer(p.path))
+      add(t('ctx.project.copyPath'), 'copy', () => copyText(p.path).then(() => toast(t('ctx.toast.pathCopied'), 'ok', 1600)))
       sep()
-      add('Remove project', 'trash', () => deleteProject(p.id), { danger: true })
+      add(t('ctx.project.remove'), 'trash', () => deleteProject(p.id), { danger: true })
     }
     return items
   }
 
   // 5. Sidebar general area
   if (target.closest('#sidebar')) {
-    add('New thread', 'edit', () => newThread(contextProject()?.id || null))
-    add('Add project…', 'folder-plus', () => openAddProject())
-    add('Search threads', 'search', () => document.querySelector('#sidebar input[type="search"]')?.focus(), { kbd: 'Ctrl+Shift+F' })
+    add(t('common.newThread'), 'edit', () => newThread(contextProject()?.id || null))
+    add(t('ctx.sidebar.addProject'), 'folder-plus', () => openAddProject())
+    add(t('ctx.sidebar.searchThreads'), 'search', () => document.querySelector('#sidebar input[type="search"]')?.focus(), { kbd: 'Ctrl+Shift+F' })
     sep()
-    add('Appearance & backgrounds…', 'palette', () => openSettings('appearance'))
-    add('Providers & models…', 'cpu', () => openSettings('providers'))
-    add('Model usage & quotas…', 'gauge', () => openUsageModal())
-    add('Settings…', 'settings', () => openSettings('general'))
+    add(t('ctx.settings.appearance'), 'palette', () => openSettings('appearance'))
+    add(t('ctx.settings.providers'), 'cpu', () => openSettings('providers'))
+    add(t('ctx.settings.usage'), 'gauge', () => openUsageModal())
+    add(t('ctx.settings.general'), 'settings', () => openSettings('general'))
     return items
   }
 
@@ -205,9 +206,9 @@ function buildItems(target) {
   const codeBlock = target.closest('.code-block')
   if (codeBlock) {
     const codeText = codeBlock.querySelector('pre')?.innerText || ''
-    if (sel) add('Copy selection', 'copy', () => copyText(sel), { kbd: 'Ctrl+C' })
-    add('Copy code', 'copy', () => copyText(codeText).then(() => toast('Code copied', 'ok', 1600)))
-    add('Select code block', 'code', () => {
+    if (sel) add(t('ctx.copySelection'), 'copy', () => copyText(sel), { kbd: 'Ctrl+C' })
+    add(t('ctx.code.copy'), 'copy', () => copyText(codeText).then(() => toast(t('ctx.toast.codeCopied'), 'ok', 1600)))
+    add(t('ctx.code.selectBlock'), 'code', () => {
       const pre = codeBlock.querySelector('pre')
       if (!pre) return
       const r = document.createRange()
@@ -216,7 +217,7 @@ function buildItems(target) {
       s.removeAllRanges()
       s.addRange(r)
     })
-    add('Insert into composer', 'arrow-up', () => emit('composer:insert', '```\n' + codeText.trim() + '\n```\n'))
+    add(t('ctx.code.insertIntoComposer'), 'arrow-up', () => emit('composer:insert', '```\n' + codeText.trim() + '\n```\n'))
     return items
   }
 
@@ -226,11 +227,11 @@ function buildItems(target) {
     const id = approvalCard.dataset.approval
     const cmd = approvalCard.querySelector('.approval-cmd')?.textContent || ''
     if (approvalCard.classList.contains('pending')) {
-      add('Approve & apply', 'check', () => decide(id, true))
-      add('Decline', 'ban', () => decide(id, false), { danger: true })
+      add(t('chat.approval.approveApply'), 'check', () => decide(id, true))
+      add(t('chat.approval.decline'), 'ban', () => decide(id, false), { danger: true })
       sep()
     }
-    if (cmd) add('Copy command', 'copy', () => copyText(cmd).then(() => toast('Command copied', 'ok', 1600)))
+    if (cmd) add(t('ctx.approval.copyCommand'), 'copy', () => copyText(cmd).then(() => toast(t('ctx.toast.commandCopied'), 'ok', 1600)))
     return items
   }
 
@@ -239,15 +240,15 @@ function buildItems(target) {
   if (turn) {
     const mid = turn.dataset.mid
     const msg = state.detail?.messages?.find((m) => m.id === mid)
-    if (sel) add('Copy selection', 'copy', () => copyText(sel), { kbd: 'Ctrl+C' })
+    if (sel) add(t('ctx.copySelection'), 'copy', () => copyText(sel), { kbd: 'Ctrl+C' })
     if (msg && msg.text) {
-      add('Copy message', 'copy', () => copyText(msg.text).then(() => toast('Message copied', 'ok', 1600)))
-      add('Quote in composer', 'message', () => quoteInComposer(sel || msg.text))
+      add(t('ctx.message.copy'), 'copy', () => copyText(msg.text).then(() => toast(t('ctx.toast.messageCopied'), 'ok', 1600)))
+      add(t('ctx.message.quote'), 'message', () => quoteInComposer(sel || msg.text))
     }
     sep()
-    add('Toggle Changes', 'file-diff', () => toggleUI('diffDrawer'))
-    add('Toggle Terminal', 'terminal-2', () => toggleUI('terminalDrawer'))
-    add('New thread', 'edit', () => newThread(contextProject()?.id || null))
+    add(t('ctx.view.toggleChanges'), 'file-diff', () => toggleUI('diffDrawer'))
+    add(t('ctx.view.toggleTerminal'), 'terminal-2', () => toggleUI('terminalDrawer'))
+    add(t('common.newThread'), 'edit', () => newThread(contextProject()?.id || null))
     return items
   }
 
@@ -255,17 +256,17 @@ function buildItems(target) {
   if (target.closest('#terminal-drawer')) {
     const termCtl = getTerminalController()
     if (termCtl?.hasSelection()) {
-      add('Copy', 'copy', () => termCtl.copySelection(), { kbd: 'Ctrl+C' })
+      add(t('common.copy'), 'copy', () => termCtl.copySelection(), { kbd: 'Ctrl+C' })
     }
-    add('Paste', 'file-text', () => termCtl?.paste(), { kbd: 'Ctrl+V' })
-    add('Select all', 'code', () => termCtl?.selectAll())
+    add(t('common.paste'), 'file-text', () => termCtl?.paste(), { kbd: 'Ctrl+V' })
+    add(t('common.selectAll'), 'code', () => termCtl?.selectAll())
     sep()
-    add('New terminal tab', 'plus', () => termCtl?.newTab())
-    add('Clear terminal', 'trash', () => termCtl?.clear(), { kbd: 'Ctrl+L' })
-    add('Restart shell', 'refresh', () => termCtl?.restart())
+    add(t('terminal.newTab'), 'plus', () => termCtl?.newTab())
+    add(t('terminal.clear'), 'trash', () => termCtl?.clear(), { kbd: 'Ctrl+L' })
+    add(t('terminal.restart'), 'refresh', () => termCtl?.restart())
     sep()
-    add(`Open in ${fileManagerName()}`, 'folder-open', () => openExplorer(contextCwd()))
-    add('Close terminal', 'x', () => setUI({ terminalDrawer: false }), { kbd: 'Ctrl+`' })
+    add(t('common.openInFileManager', { app: fileManagerName() }), 'folder-open', () => openExplorer(contextCwd()))
+    add(t('terminal.close'), 'x', () => setUI({ terminalDrawer: false }), { kbd: 'Ctrl+`' })
     return items
   }
 
@@ -273,65 +274,65 @@ function buildItems(target) {
   if (target.closest('#diff-drawer')) {
     const diffFile = target.closest('.diff-file[data-file]')
     if (diffFile) {
-      add('Copy file path', 'copy', () => copyText(diffFile.dataset.file).then(() => toast('Path copied', 'ok', 1600)))
+      add(t('ctx.diff.copyFilePath'), 'copy', () => copyText(diffFile.dataset.file).then(() => toast(t('ctx.toast.pathCopied'), 'ok', 1600)))
       sep()
     }
     if (sel) {
-      add('Copy selection', 'copy', () => copyText(sel), { kbd: 'Ctrl+C' })
+      add(t('ctx.copySelection'), 'copy', () => copyText(sel), { kbd: 'Ctrl+C' })
       sep()
     }
-    add('Refresh changes', 'refresh', () => document.querySelector('#diff-drawer [data-act="refresh"]')?.click())
-    add(`Open in ${fileManagerName()}`, 'folder-open', () => openExplorer(contextCwd()))
-    add('Close changes', 'x', () => setUI({ diffDrawer: false }))
+    add(t('ctx.diff.refresh'), 'refresh', () => document.querySelector('#diff-drawer [data-act="refresh"]')?.click())
+    add(t('common.openInFileManager', { app: fileManagerName() }), 'folder-open', () => openExplorer(contextCwd()))
+    add(t('drawers.diff.closeAria'), 'x', () => setUI({ diffDrawer: false }))
     return items
   }
 
   // 11. Workspace info card
   if (target.closest('#info-card')) {
-    add(`Open in ${fileManagerName()}`, 'folder-open', () => openExplorer(contextCwd()))
+    add(t('common.openInFileManager', { app: fileManagerName() }), 'folder-open', () => openExplorer(contextCwd()))
     if (contextProject()) {
-      add('Add project script', 'plus', () => document.querySelector('#info-card [data-act="add-script"]')?.click())
+      add(t('infoCard.scripts.addRow'), 'plus', () => document.querySelector('#info-card [data-act="add-script"]')?.click())
     }
     sep()
-    add('Appearance & backgrounds…', 'palette', () => openSettings('appearance'))
-    add('Hide workspace info', 'x', () => setUI({ infoCard: false }))
+    add(t('ctx.settings.appearance'), 'palette', () => openSettings('appearance'))
+    add(t('ctx.info.hide'), 'x', () => setUI({ infoCard: false }))
     return items
   }
 
   // 12. Modals / Settings
   if (target.closest('#layer-modals')) {
-    if (sel) add('Copy selection', 'copy', () => copyText(sel), { kbd: 'Ctrl+C' })
+    if (sel) add(t('ctx.copySelection'), 'copy', () => copyText(sel), { kbd: 'Ctrl+C' })
     if (isDesktop) {
       if (sel) sep()
-      add('Developer Tools', 'code', () => window.__starDesktop?.devtools(), { kbd: 'F12' })
+      add(t('ctx.devTools'), 'code', () => window.__starDesktop?.devtools(), { kbd: 'F12' })
     }
     return items
   }
 
   // 13. Topbar, Hero, or open main canvas
   if (sel) {
-    add('Copy selection', 'copy', () => copyText(sel), { kbd: 'Ctrl+C' })
+    add(t('ctx.copySelection'), 'copy', () => copyText(sel), { kbd: 'Ctrl+C' })
     sep()
   }
   const s = activeSummary()
-  add('New thread', 'edit', () => newThread(contextProject()?.id || null))
-  add('Command palette', 'command', () => setUI({ palette: true }), { kbd: 'Ctrl+K' })
+  add(t('common.newThread'), 'edit', () => newThread(contextProject()?.id || null))
+  add(t('drawers.palette.aria'), 'command', () => setUI({ palette: true }), { kbd: 'Ctrl+K' })
   sep()
-  add(state.ui.terminalDrawer ? 'Hide Terminal' : 'Show Terminal', 'terminal-2', () => toggleUI('terminalDrawer'))
-  add(state.ui.diffDrawer ? 'Hide Changes' : 'Show Changes', 'file-diff', () => toggleUI('diffDrawer'))
-  add(state.ui.infoCard ? 'Hide Workspace Info' : 'Show Workspace Info', 'layout-sidebar-right', () => toggleUI('infoCard'))
-  add(`Open in ${fileManagerName()}`, 'folder-open', () => openExplorer(contextCwd()))
+  add(state.ui.terminalDrawer ? t('ctx.view.hideTerminal') : t('ctx.view.showTerminal'), 'terminal-2', () => toggleUI('terminalDrawer'))
+  add(state.ui.diffDrawer ? t('ctx.view.hideChanges') : t('ctx.view.showChanges'), 'file-diff', () => toggleUI('diffDrawer'))
+  add(state.ui.infoCard ? t('ctx.view.hideInfo') : t('ctx.view.showInfo'), 'layout-sidebar-right', () => toggleUI('infoCard'))
+  add(t('common.openInFileManager', { app: fileManagerName() }), 'folder-open', () => openExplorer(contextCwd()))
   if (s && s.status !== 'settled') {
     sep()
-    add('Settle thread', 'archive', () => settleThread(s.id))
+    add(t('ctx.thread.settle'), 'archive', () => settleThread(s.id))
   }
   sep()
-  add('Appearance & backgrounds…', 'palette', () => openSettings('appearance'))
-  add('Providers & models…', 'cpu', () => openSettings('providers'))
+  add(t('ctx.settings.appearance'), 'palette', () => openSettings('appearance'))
+  add(t('ctx.settings.providers'), 'cpu', () => openSettings('providers'))
   if (isDesktop) {
     sep()
-    add('Reload interface', 'refresh', () => location.reload())
-    add('Developer Tools', 'code', () => window.__starDesktop?.devtools(), { kbd: 'F12' })
+    add(t('ctx.reloadInterface'), 'refresh', () => location.reload())
+    add(t('ctx.devTools'), 'code', () => window.__starDesktop?.devtools(), { kbd: 'F12' })
   }
   return items
 }
@@ -351,12 +352,12 @@ function openMenu(x, y, items) {
     if (it.type === 'sep') {
       menu.appendChild(el('<div class="menu-sep"></div>'))
     } else if (it.type === 'label') {
-      menu.appendChild(el(`<div class="menu-label"><span class="truncate">${esc(it.text)}</span></div>`))
+      menu.appendChild(el(`<div class="menu-label"><span class="truncate" dir="auto">${esc(it.text)}</span></div>`))
     } else {
       const btn = el(`<button type="button" class="menu-item${it.danger ? ' danger' : ''}" role="menuitem" ${it.disabled ? 'aria-disabled="true" disabled' : ''}>
         ${icon(it.icon)}
         <span class="grow truncate">${esc(it.label)}</span>
-        ${it.kbd ? `<span class="ctx-kbd">${esc(it.kbd)}</span>` : ''}
+        ${it.kbd ? `<span class="ctx-kbd" dir="ltr">${esc(it.kbd)}</span>` : ''}
       </button>`)
       btn.addEventListener('click', (e) => {
         e.preventDefault()
@@ -374,7 +375,10 @@ function openMenu(x, y, items) {
 
   const mw = menu.offsetWidth
   const mh = menu.offsetHeight
-  const left = clamp(x + mw > innerWidth - 8 ? x - mw : x, 8, Math.max(8, innerWidth - mw - 8))
+  const rawLeft = isRTL()
+    ? (x - mw >= 8 ? x - mw : x)
+    : (x + mw > innerWidth - 8 ? x - mw : x)
+  const left = clamp(rawLeft, 8, Math.max(8, innerWidth - mw - 8))
   const top = clamp(y + mh > innerHeight - 8 ? y - mh : y, 8, Math.max(8, innerHeight - mh - 8))
   menu.style.left = `${Math.round(left)}px`
   menu.style.top = `${Math.round(top)}px`
@@ -427,6 +431,7 @@ function openMenu(x, y, items) {
 }
 
 export function mountContextMenu() {
+  on('locale', closeContextMenu)
   document.addEventListener('contextmenu', (e) => {
     e.preventDefault()
     const items = buildItems(e.target)

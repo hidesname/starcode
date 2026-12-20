@@ -1,6 +1,21 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" dir="ltr">
 <head>
+  <script>
+    (function () {
+      try {
+        var h = JSON.parse(localStorage.getItem('sc.locale') || 'null');
+        if (!h || !h.code) return;
+        var d = document.documentElement;
+        d.lang = h.lang || h.code; d.dir = h.dir === 'rtl' ? 'rtl' : 'ltr';
+        if (h.code !== 'en' && /^[a-zA-Z-]+$/.test(h.code)) {
+          var l = document.createElement('link');
+          l.rel = 'modulepreload'; l.href = '/src/locales/' + h.code + '.js';
+          document.head.appendChild(l);
+        }
+      } catch (e) {}
+    })();
+  </script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="dark" />
@@ -14,7 +29,7 @@
 </head>
 <body>
   <div id="app" class="app">
-    <aside id="sidebar" class="sidebar" aria-label="Projects and threads"></aside>
+    <aside id="sidebar" class="sidebar" aria-label="Projects and threads" data-i18n-aria="app.aria.sidebar"></aside>
 
     <main id="main" class="main is-hero">
       <div class="app-bg-layer" data-app-bg aria-hidden="true"></div>
@@ -27,21 +42,21 @@
 
         <section id="hero" class="hero">
           <div class="hero-inner">
-            <h1 class="hero-title">What should we work on?</h1>
-            <p id="hero-sub" class="hero-sub">No project</p>
+            <h1 class="hero-title i18n-pending" data-i18n="app.hero.title">What should we work on?</h1>
+            <p id="hero-sub" class="hero-sub i18n-pending" data-i18n="common.noProject">No project</p>
             <div id="hero-composer-slot" class="hero-composer-slot"></div>
           </div>
         </section>
 
-        <section id="hub-view" class="hub-view" aria-label="Workspace section"></section>
+        <section id="hub-view" class="hub-view" aria-label="Workspace section" data-i18n-aria="app.aria.hubView"></section>
 
         <div id="composer-dock" class="composer-dock"></div>
 
-        <section id="info-card" class="info-card hidden" aria-label="Workspace info"></section>
-        <aside id="diff-drawer" class="drawer drawer-right hidden" aria-label="Changes"></aside>
+        <section id="info-card" class="info-card hidden" aria-label="Workspace info" data-i18n-aria="app.aria.infoCard"></section>
+        <aside id="diff-drawer" class="drawer drawer-right hidden" aria-label="Changes" data-i18n-aria="app.aria.diffDrawer"></aside>
       </div>
 
-      <section id="terminal-drawer" class="drawer drawer-bottom hidden" aria-label="Terminal"></section>
+      <section id="terminal-drawer" class="drawer drawer-bottom hidden" aria-label="Terminal" data-i18n-aria="app.aria.terminal"></section>
     </main>
   </div>
 

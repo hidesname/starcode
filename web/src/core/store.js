@@ -2,15 +2,35 @@
 // Topic-based pub/sub: components subscribe to the slices they render and are
 // notified with precise payloads (so streaming deltas patch only one message).
 
+import { t, has } from './i18n.js'
+
 const listeners = new Map()
 
 export const EFFORTS = ['Low', 'Medium', 'High', 'Extra']
 export const PERMISSION_MODES = ['supervised', 'auto-accept-edits', 'full-access']
 export const ALL_SIDEBAR_NAV_IDS = ['prs', 'scheduled', 'ideas', 'skills', 'connectors', 'ssh']
+
+const PERMISSION_KEYS = {
+  supervised: 'store.permission.supervised',
+  'auto-accept-edits': 'store.permission.autoAcceptEdits',
+  'full-access': 'store.permission.fullAccess',
+}
+
+export function permissionLabel(mode) {
+  const key = PERMISSION_KEYS[mode]
+  return key ? t(key) : String(mode ?? '')
+}
+
+export function effortLabel(effort) {
+  if (!effort) return ''
+  const key = `store.effort.${String(effort).trim().toLowerCase()}`
+  return has(key) ? t(key) : String(effort)
+}
+
 export const PERMISSION_LABEL = {
-  supervised: 'Supervised',
-  'auto-accept-edits': 'Auto-accept edits',
-  'full-access': 'Full access',
+  get supervised() { return t('store.permission.supervised') },
+  get 'auto-accept-edits'() { return t('store.permission.autoAcceptEdits') },
+  get 'full-access'() { return t('store.permission.fullAccess') },
 }
 
 export const state = {
@@ -154,9 +174,9 @@ export function modelOf(selection) {
 }
 
 export function modelLabel(selection) {
-  if (!selection) return 'Choose model'
+  if (!selection) return t('store.model.choose')
   const m = modelOf(selection)
-  return m ? m.label || m.id : selection.modelId || 'Choose model'
+  return m ? m.label || m.id : selection.modelId || t('store.model.choose')
 }
 
 export function effortLevels(selection) {

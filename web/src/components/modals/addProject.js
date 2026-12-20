@@ -4,11 +4,14 @@
 
 import { addProject, updateProject, newThread } from '../../core/actions.js'
 import { api } from '../../core/api.js'
+import { on } from '../../core/store.js'
 import { el, icon, esc, basename, toast } from '../../core/util.js'
+import { t, bidi, fmtBytes } from '../../core/i18n.js'
 import { openModal } from './modal.js'
 import {
   PROJECT_ICON_PRESETS,
   PROJECT_ICON_COLORS,
+  projectIconLabel,
   parseProjectIcon,
   formatTablerIcon,
   isImageProjectIcon,
@@ -34,47 +37,45 @@ function openProjectDialog(existing = null) {
   const box = el(`
     <form class="modal modal-project" autocomplete="off">
       <div class="modal-head">
-        <span class="modal-title">${isEdit ? 'Edit project' : 'Add project'}</span>
-        <button type="button" class="close-orb" data-close aria-label="Close">${icon('x')}</button>
+        <span class="modal-title" data-ap-title>${esc(isEdit ? t('addProject.title.edit') : t('addProject.title.add'))}</span>
+        <button type="button" class="close-orb" data-close aria-label="${esc(t('common.close'))}">${icon('x')}</button>
       </div>
-      <p class="modal-sub">${isEdit
-        ? 'Update the project name, folder path, or custom icon.'
-        : 'Point Star Code at a local folder. Threads in this project run with it as their working directory.'}</p>
+      <p class="modal-sub" data-ap-sub>${esc(isEdit ? t('addProject.sub.edit') : t('addProject.sub.add'))}</p>
 
       <div class="field">
-        <label for="ap-path">Folder path</label>
+        <label for="ap-path" data-ap-path-lbl>${esc(t('addProject.field.path'))}</label>
         <div class="path-row">
-          <input id="ap-path" class="input mono" name="path" value="${esc(existing?.path || '')}" placeholder="C:\\Users\\you\\code\\my-app" autofocus spellcheck="false" />
-          <button type="button" class="btn sm path-btn" data-browse title="Browse and select a folder">${icon('folder')}Browse</button>
+          <input id="ap-path" class="input mono" dir="ltr" name="path" value="${esc(existing?.path || '')}" placeholder="${esc(t('addProject.field.pathPlaceholder'))}" autofocus spellcheck="false" />
+          <button type="button" class="btn sm path-btn" data-browse title="${esc(t('addProject.browse.title'))}">${icon('folder')}<span data-ap-browse-lbl>${esc(t('common.browse'))}</span></button>
         </div>
-        <span class="field-hint">Click Browse to select a local folder, or paste its path directly.</span>
+        <span class="field-hint" data-ap-path-hint>${esc(t('addProject.field.pathHint'))}</span>
       </div>
 
       <div class="field">
-        <label for="ap-name">Name</label>
+        <label for="ap-name" data-ap-name-lbl>${esc(t('addProject.field.name'))}</label>
         <div class="ap-identity">
-          <button type="button" class="ap-preview" data-preview title="Drop or click to upload a custom image"></button>
-          <input id="ap-name" class="input grow" name="name" value="${esc(existing?.name || '')}" placeholder="Defaults to the folder name" spellcheck="false" />
+          <button type="button" class="ap-preview" data-preview title="${esc(t('addProject.preview.title'))}"></button>
+          <input id="ap-name" class="input grow" dir="auto" name="name" value="${esc(existing?.name || '')}" placeholder="${esc(t('addProject.field.namePlaceholder'))}" spellcheck="false" />
         </div>
       </div>
 
       <div class="field">
         <div class="ap-icon-head">
-          <span class="field-label">Icon</span>
+          <span class="field-label" data-ap-icon-lbl>${esc(t('addProject.icon.label'))}</span>
           <div class="ap-icon-tools">
             <input type="file" class="sr-only" id="ap-icon-file" data-icon-file accept="image/png,image/jpeg,image/webp,image/svg+xml,image/x-icon,image/gif,image/avif" />
-            <button type="button" class="btn sm btn-ghost hidden" data-icon-reset>Reset</button>
-            <label for="ap-icon-file" class="btn sm ap-upload-btn" data-upload-lbl>${icon('plus')}Upload image</label>
+            <button type="button" class="btn sm btn-ghost hidden" data-icon-reset>${esc(t('common.reset'))}</button>
+            <label for="ap-icon-file" class="btn sm ap-upload-btn" data-upload-lbl>${icon('plus')}${esc(t('addProject.icon.upload'))}</label>
           </div>
         </div>
         <div class="ap-icon-grid" data-icon-grid></div>
-        <div class="ap-colors hidden" data-colors role="group" aria-label="Icon tint"></div>
+        <div class="ap-colors hidden" data-colors role="group" aria-label="${esc(t('addProject.icon.tint'))}"></div>
       </div>
 
       <p class="field-hint" data-err></p>
       <div class="modal-actions">
-        <button type="button" class="btn btn-quiet" data-close>Cancel</button>
-        <button type="submit" class="btn btn-light">${icon(isEdit ? 'device-floppy' : 'folder-plus')}${isEdit ? 'Save changes' : 'Add project'}</button>
+        <button type="button" class="btn btn-quiet" data-close data-ap-cancel>${esc(t('common.cancel'))}</button>
+        <button type="submit" class="btn btn-light">${icon(isEdit ? 'device-floppy' : 'folder-plus')}<span data-ap-submit-lbl>${esc(isEdit ? t('addProject.submit.save') : t('addProject.title.add'))}</span></button>
       </div>
     </form>`)
 
@@ -92,6 +93,28 @@ function openProjectDialog(existing = null) {
 
   let touchedName = isEdit
 
+  function syncStaticLabels() {
+    const titleText = isEdit ? t('addProject.title.edit') : t('addProject.title.add')
+    box.querySelector('[data-ap-title]').textContent = titleText
+    box.querySelector('[data-ap-sub]').textContent = isEdit ? t('addProject.sub.edit') : t('addProject.sub.add')
+    box.querySelector('[data-close].close-orb')?.setAttribute('aria-label', t('common.close'))
+    box.querySelector('[data-ap-path-lbl]').textContent = t('addProject.field.path')
+    pathInput.placeholder = t('addProject.field.pathPlaceholder')
+    browseBtn.title = t('addProject.browse.title')
+    box.querySelector('[data-ap-browse-lbl]').textContent = t('common.browse')
+    box.querySelector('[data-ap-path-hint]').textContent = t('addProject.field.pathHint')
+    box.querySelector('[data-ap-name-lbl]').textContent = t('addProject.field.name')
+    previewBtn.title = t('addProject.preview.title')
+    if (!touchedName) nameInput.placeholder = basename(pathInput.value) || t('addProject.field.namePlaceholder')
+    else nameInput.placeholder = t('addProject.field.namePlaceholder')
+    box.querySelector('[data-ap-icon-lbl]').textContent = t('addProject.icon.label')
+    resetBtn.textContent = t('common.reset')
+    colorsRow.setAttribute('aria-label', t('addProject.icon.tint'))
+    box.querySelector('[data-ap-cancel]').textContent = t('common.cancel')
+    box.querySelector('[data-ap-submit-lbl]').textContent = isEdit ? t('addProject.submit.save') : t('addProject.title.add')
+    modal?.setLabel(titleText)
+  }
+
   function renderIconUi() {
     const parsed = parseProjectIcon(currentIcon)
     const badge = computeBadge(nameInput.value, pathInput.value)
@@ -100,11 +123,13 @@ function openProjectDialog(existing = null) {
     resetBtn.classList.toggle('hidden', !currentIcon)
 
     // Preset grid: Initials + 17 Tabler icons
-    let gridHtml = `<button type="button" class="ap-icon-opt" data-pick-icon="" aria-pressed="${parsed.kind === 'initials'}" title="Initials (${esc(badge)})"><span class="ap-init">${esc(badge)}</span></button>`
+    const initTitle = t('addProject.icon.initials', { badge })
+    let gridHtml = `<button type="button" class="ap-icon-opt" data-pick-icon="" aria-pressed="${parsed.kind === 'initials'}" title="${esc(initTitle)}" aria-label="${esc(initTitle)}"><span class="ap-init">${esc(badge)}</span></button>`
     for (const ic of PROJECT_ICON_PRESETS) {
       const sel = parsed.kind === 'tabler' && parsed.name === ic
       const st = sel && selectedColor ? ` style="color:${esc(selectedColor)}"` : ''
-      gridHtml += `<button type="button" class="ap-icon-opt" data-pick-icon="${esc(ic)}" aria-pressed="${sel}" title="${esc(ic)}"><span${st}>${icon(ic)}</span></button>`
+      const icLbl = projectIconLabel(ic)
+      gridHtml += `<button type="button" class="ap-icon-opt" data-pick-icon="${esc(ic)}" aria-pressed="${sel}" title="${esc(icLbl)}" aria-label="${esc(icLbl)}"><span${st}>${icon(ic)}</span></button>`
     }
     iconGrid.innerHTML = gridHtml
 
@@ -118,13 +143,18 @@ function openProjectDialog(existing = null) {
         </button>`).join('')
     }
     uploadLbl.classList.toggle('disabled', busyUpload)
-    uploadLbl.innerHTML = `${icon('plus')}${busyUpload ? 'Uploading…' : parsed.kind === 'image' ? 'Replace image' : 'Upload image'}`
+    const upLabel = busyUpload
+      ? t('addProject.icon.uploading')
+      : parsed.kind === 'image'
+        ? t('addProject.icon.replace')
+        : t('addProject.icon.upload')
+    uploadLbl.innerHTML = `${icon('plus')}${esc(upLabel)}`
   }
 
   async function uploadIconFile(file) {
     if (!file || busyUpload) return
     if (file.size > 4 * 1024 * 1024) {
-      toast('Icon image must be 4 MB or smaller', 'error')
+      toast(t('addProject.toast.tooLarge', { size: fmtBytes(4 * 1024 * 1024) }), 'error')
       return
     }
     busyUpload = true
@@ -133,10 +163,10 @@ function openProjectDialog(existing = null) {
       const res = await api.uploadProjectIcon(file)
       if (res?.icon) {
         currentIcon = res.icon
-        toast('Custom icon uploaded', 'ok', 1800)
+        toast(t('addProject.toast.uploaded'), 'ok', 1800)
       }
     } catch (ex) {
-      toast(`Icon upload failed: ${ex.message}`, 'error')
+      toast(t('addProject.toast.uploadFailed', { error: bidi(ex.message) }), 'error')
     } finally {
       busyUpload = false
       renderIconUi()
@@ -148,7 +178,7 @@ function openProjectDialog(existing = null) {
     renderIconUi()
   })
   pathInput.addEventListener('input', () => {
-    if (!touchedName) nameInput.placeholder = basename(pathInput.value) || 'Defaults to the folder name'
+    if (!touchedName) nameInput.placeholder = basename(pathInput.value) || t('addProject.field.namePlaceholder')
     renderIconUi()
   })
 
@@ -176,7 +206,7 @@ function openProjectDialog(existing = null) {
         renderIconUi()
       }
     } catch (ex) {
-      toast(`Could not open folder picker: ${ex.message}`, 'error')
+      toast(t('addProject.toast.pickerFailed', { error: bidi(ex.message) }), 'error')
     } finally {
       busyBrowse = false
       browseBtn.disabled = false
@@ -225,14 +255,21 @@ function openProjectDialog(existing = null) {
   })
 
   renderIconUi()
-  const modal = openModal(box, { label: isEdit ? 'Edit project' : 'Add project' })
+  const offLocale = on('locale', () => {
+    syncStaticLabels()
+    renderIconUi()
+  })
+  const modal = openModal(box, {
+    label: isEdit ? t('addProject.title.edit') : t('addProject.title.add'),
+    onClose: () => { offLocale() },
+  })
   box.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => modal.close()))
 
   box.addEventListener('submit', async (e) => {
     e.preventDefault()
     const cleanPath = pathInput.value.trim()
     if (!cleanPath) {
-      err.textContent = 'Enter or browse for a folder path.'
+      err.textContent = t('addProject.error.pathRequired')
       pathInput.focus()
       return
     }
@@ -247,11 +284,11 @@ function openProjectDialog(existing = null) {
           icon: currentIcon || '',
         })
         modal.close()
-        toast(`Updated ${updated?.name || cleanName}`, 'ok')
+        toast(t('addProject.toast.updated', { name: bidi(updated?.name || cleanName) }), 'ok')
       } else {
         const project = await addProject(nameInput.value, cleanPath, currentIcon || null)
         modal.close()
-        toast(`Added ${project?.name || basename(cleanPath)}`, 'ok')
+        toast(t('addProject.toast.added', { name: bidi(project?.name || basename(cleanPath)) }), 'ok')
         if (project) newThread(project.id)
       }
     } catch (ex) {

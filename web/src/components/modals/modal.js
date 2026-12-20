@@ -26,6 +26,9 @@ export function openModal(content, opts = {}) {
 
   const entry = {
     el: backdrop,
+    setLabel(label) {
+      if (label) content.setAttribute('aria-label', label)
+    },
     close() {
       const i = stack.indexOf(entry)
       if (i < 0) return

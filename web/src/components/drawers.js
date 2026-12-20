@@ -8,12 +8,19 @@ import {
   rewindThread, handoffThread,
 } from '../core/actions.js'
 import { api } from '../core/api.js'
-import { icon, esc, el, openPopover, closePopover, toast, fmtTime, relTime } from '../core/util.js'
+import { icon, esc, el, openPopover, closePopover } from '../core/util.js'
+import { t, tp, has, fmtDateTime, fmtRelTime, fmtNumber, collator, getResolvedLocale, bidi } from '../core/i18n.js'
 import { providerLogoHtml } from '../lib/modelLogos.js'
 import { openModal } from './modals/modal.js'
 import { openAddProject } from './modals/addProject.js'
 import { HUB_ITEMS, HUB_ICONS } from './hubView.js'
 export { mountTerminalDrawer } from './terminal.js'
+
+function hubLabel(item) {
+  if (item?.labelKey) return t(item.labelKey)
+  if (has(`hub.${item.id}.title`)) return t(`hub.${item.id}.title`)
+  return item.label
+}
 
 // ═════════════ Diff drawer ═════════════
 export function mountDiffDrawer(root) {
@@ -59,6 +66,7 @@ export function mountDiffDrawer(root) {
 
   function render() {
     if (!state.ui.diffDrawer) { root.classList.add('hidden'); root.innerHTML = ''; return }
+    const prevBodyScroll = root.querySelector('.drawer-body')?.scrollTop || 0
     root.classList.remove('hidden')
     const s = activeSummary()
     const checkpoints = state.detail && s && state.detail.summary.id === s.id ? state.detail.checkpoints.slice().reverse() : []
@@ -68,45 +76,47 @@ export function mountDiffDrawer(root) {
 
     let bodyHtml = ''
     if (!s) {
-      bodyHtml = `<div class="drawer-empty">Open a thread to see its workspace changes and checkpoints.</div>`
+      bodyHtml = `<div class="drawer-empty">${esc(t('drawers.diff.emptyNoThread'))}</div>`
     } else if (loading && !diff) {
-      bodyHtml = `<div class="drawer-empty"><span class="shimmer-text">Reading workspace</span></div>`
+      bodyHtml = `<div class="drawer-empty"><span class="shimmer-text">${esc(t('drawers.diff.loading'))}</span></div>`
     } else if (error) {
       bodyHtml = `<div class="drawer-empty">${esc(error)}</div>`
     } else if (diff && !diff.isGitRepo) {
-      bodyHtml = `<div class="drawer-empty">This workspace is not a git repository, so there is no diff to show.</div>`
+      bodyHtml = `<div class="drawer-empty">${esc(t('drawers.diff.notGitRepo'))}</div>`
     } else {
-      bodyHtml += `<div class="drawer-label"><span class="grow">${files.length} file${files.length === 1 ? '' : 's'} changed</span><span class="diff-add">+${adds}</span><span class="diff-del">-${dels}</span></div>`
+      bodyHtml += `<div class="drawer-label"><span class="grow">${esc(tp('drawers.diff.filesChanged', files.length))}</span><span class="diff-add" dir="ltr">+${esc(fmtNumber(adds))}</span><span class="diff-del" dir="ltr">-${esc(fmtNumber(dels))}</span></div>`
       bodyHtml += files.length
         ? `<div class="diff-files">${files.map((f) => `
             <button type="button" class="diff-file" data-file="${esc(f.path)}" title="${esc(f.path)}">
               <span class="st">${esc((f.status || 'm').slice(0, 1))}</span>
-              <span class="path"><bdi>${esc(f.path)}</bdi></span>
-              <span class="diff-add">+${f.additions}</span><span class="diff-del">-${f.deletions}</span>
+              <span class="path"><bdi dir="ltr">${esc(f.path)}</bdi></span>
+              <span class="diff-add" dir="ltr">+${esc(fmtNumber(f.additions))}</span><span class="diff-del" dir="ltr">-${esc(fmtNumber(f.deletions))}</span>
             </button>`).join('')}</div>`
-        : `<div class="drawer-empty" style="padding:14px 8px">Working tree is clean.</div>`
-      if (diff && diff.unifiedDiff) bodyHtml += `<div class="diff-well" data-well>${diffLines(diff.unifiedDiff)}</div>`
+        : `<div class="drawer-empty" style="padding:14px 8px">${esc(t('drawers.diff.clean'))}</div>`
+      if (diff && diff.unifiedDiff) bodyHtml += `<div class="diff-well" data-well dir="ltr">${diffLines(diff.unifiedDiff)}</div>`
     }
 
     if (s) {
-      bodyHtml += `<div class="drawer-label"><span class="grow">Checkpoints</span><span>${checkpoints.length}</span></div>`
+      bodyHtml += `<div class="drawer-label"><span class="grow">${esc(t('drawers.checkpoints.title'))}</span><span>${esc(fmtNumber(checkpoints.length))}</span></div>`
       bodyHtml += checkpoints.length
         ? `<div>${checkpoints.map((c) => `
             <div class="checkpoint" data-cp="${esc(c.id)}">
               ${icon('history')}
-              <span class="grow"><span class="truncate" style="display:block">${esc(c.label)}</span><span class="sub">${esc(c.gitRef ? c.gitRef.slice(0, 10) : '')}${c.gitRef ? ' · ' : ''}${esc(fmtTime(c.createdAt))}</span></span>
-              <button type="button" class="btn sm btn-quiet" data-rewind-menu="${esc(c.id)}" aria-haspopup="menu" aria-expanded="false">${icon('arrow-back-up')}<span>Rewind</span>${icon('chevron-down', 'ti-xs')}</button>
+              <span class="grow"><span class="truncate" style="display:block" dir="auto">${esc(c.label)}</span><span class="sub">${c.gitRef ? `<bdi dir="ltr">${esc(c.gitRef.slice(0, 10))}</bdi> · ` : ''}${esc(fmtDateTime(c.createdAt))}</span></span>
+              <button type="button" class="btn sm btn-quiet" data-rewind-menu="${esc(c.id)}" aria-haspopup="menu" aria-expanded="false">${icon('arrow-back-up')}<span>${esc(t('drawers.checkpoints.rewind'))}</span>${icon('chevron-down', 'ti-xs')}</button>
             </div>`).join('')}</div>`
-        : `<div class="drawer-empty" style="padding:14px 8px">Checkpoints appear after each completed run.</div>`
+        : `<div class="drawer-empty" style="padding:14px 8px">${esc(t('drawers.checkpoints.empty'))}</div>`
     }
 
     root.innerHTML = `
       <div class="drawer-head">
-        <div class="drawer-title">Changes${diff?.branch ? `<span class="sub">${icon('git-branch', 'ti-xs')}${esc(diff.branch)}</span>` : ''}</div>
-        <button type="button" class="icon-btn" data-act="refresh" title="Refresh" aria-label="Refresh diff" ${s ? '' : 'disabled'}>${icon('refresh')}</button>
-        <button type="button" class="icon-btn" data-act="close" title="Close" aria-label="Close changes">${icon('x')}</button>
+        <div class="drawer-title">${esc(t('drawers.diff.title'))}${diff?.branch ? `<span class="sub" dir="ltr">${icon('git-branch', 'ti-xs')}${esc(diff.branch)}</span>` : ''}</div>
+        <button type="button" class="icon-btn" data-act="refresh" title="${esc(t('common.refresh'))}" aria-label="${esc(t('drawers.diff.refreshAria'))}" ${s ? '' : 'disabled'}>${icon('refresh')}</button>
+        <button type="button" class="icon-btn" data-act="close" title="${esc(t('common.close'))}" aria-label="${esc(t('drawers.diff.closeAria'))}">${icon('x')}</button>
       </div>
       <div class="drawer-body">${bodyHtml}</div>`
+    const nextBody = root.querySelector('.drawer-body')
+    if (nextBody && prevBodyScroll) nextBody.scrollTop = prevBodyScroll
   }
 
   root.addEventListener('click', async (e) => {
@@ -126,10 +136,10 @@ export function mountDiffDrawer(root) {
       const cpId = rw.dataset.rewindMenu
       const tid = state.activeThreadId
       const box = el(`<div class="rewind-menu">
-        <div class="menu-label">${icon('arrow-back-up', 'ti-sm')}<span class="grow">Rewind options</span></div>
-        <button type="button" class="menu-item" data-rw="both">${icon('history')}<span class="grow">Code &amp; conversation<span class="sub">Restore files + trim later messages</span></span></button>
-        <button type="button" class="menu-item" data-rw="code-only">${icon('file-diff')}<span class="grow">Code only<span class="sub">Restore files, keep chat messages</span></span></button>
-        <button type="button" class="menu-item" data-rw="conversation-only">${icon('message')}<span class="grow">Conversation only<span class="sub">Trim later messages, keep files</span></span></button>
+        <div class="menu-label">${icon('arrow-back-up', 'ti-sm')}<span class="grow">${esc(t('drawers.rewind.title'))}</span></div>
+        <button type="button" class="menu-item" data-rw="both">${icon('history')}<span class="grow">${esc(t('drawers.rewind.both'))}<span class="sub">${esc(t('drawers.rewind.bothSub'))}</span></span></button>
+        <button type="button" class="menu-item" data-rw="code-only">${icon('file-diff')}<span class="grow">${esc(t('drawers.rewind.codeOnly'))}<span class="sub">${esc(t('drawers.rewind.codeOnlySub'))}</span></span></button>
+        <button type="button" class="menu-item" data-rw="conversation-only">${icon('message')}<span class="grow">${esc(t('drawers.rewind.conversationOnly'))}<span class="sub">${esc(t('drawers.rewind.conversationOnlySub'))}</span></span></button>
       </div>`)
       box.addEventListener('click', async (ev) => {
         const mode = ev.target.closest('[data-rw]')?.dataset.rw
@@ -152,6 +162,7 @@ export function mountDiffDrawer(root) {
   on('active', () => { if (state.ui.diffDrawer && loadedFor !== state.activeThreadId) load(); else render() })
   on('checkpoints', () => { if (state.ui.diffDrawer) load() })
   on('run:finished', (ev) => { if (state.ui.diffDrawer && ev.thread_id === state.activeThreadId) load() })
+  on('locale', render)
 
   render()
 }
@@ -159,93 +170,117 @@ export function mountDiffDrawer(root) {
 // ═════════════ Command palette (Ctrl+K) ═════════════
 export function mountPalette() {
   let modal = null
+  let refreshOpenPalette = null
 
   function actions() {
     const s = activeSummary()
+    const gActions = t('drawers.palette.group.actions')
+    const gWorkspace = t('drawers.palette.group.workspace')
+    const gThreads = t('drawers.palette.group.threads')
+    const gProjects = t('drawers.palette.group.projects')
+    const gProviders = t('drawers.palette.group.providers')
     const list = [
-      { group: 'Actions', icon: 'edit', label: 'New thread', hint: '', run: () => newThread(state.route.type === 'new' ? state.route.projectId : s?.projectId || null) },
-      { group: 'Actions', icon: 'folder-plus', label: 'Add project', run: () => openAddProject() },
-      { group: 'Actions', icon: 'file-diff', label: state.ui.diffDrawer ? 'Hide changes' : 'Show changes', run: () => toggleUI('diffDrawer') },
-      { group: 'Actions', icon: 'terminal-2', label: state.ui.terminalDrawer ? 'Hide terminal' : 'Show terminal', run: () => toggleUI('terminalDrawer') },
-      { group: 'Actions', icon: 'layout-sidebar-right', label: state.ui.infoCard ? 'Hide workspace info' : 'Show workspace info', run: () => toggleUI('infoCard') },
-      { group: 'Actions', icon: 'folder-open', label: `Open in ${fileManagerName()}`, run: () => openExplorer(contextCwd()) },
-      { group: 'Actions', icon: 'settings', label: 'Settings', run: () => openSettings('general') },
-      { group: 'Actions', icon: 'palette', label: 'Settings: Appearance & backgrounds', run: () => openSettings('appearance') },
-      { group: 'Actions', icon: 'message', label: 'Settings: Chat & composer', run: () => openSettings('chat') },
-      { group: 'Actions', icon: 'file-diff', label: 'Settings: Diffs & Git', run: () => openSettings('diffs') },
-      { group: 'Actions', icon: 'terminal-2', label: 'Settings: Terminal', run: () => openSettings('terminal') },
-      { group: 'Actions', icon: 'cpu', label: 'Settings: Providers & models', run: () => openSettings('providers') },
-      { group: 'Actions', icon: 'shield-lock', label: 'Settings: Defaults & safety', run: () => openSettings('agents') },
-      { group: 'Actions', icon: 'server', label: 'Settings: SSH & remote', run: () => openSettings('connections') },
-      { group: 'Actions', icon: 'adjustments', label: 'Settings: Maintenance & backup', run: () => openSettings('maintenance') },
+      { group: gActions, icon: 'edit', label: t('common.newThread'), hint: '', run: () => newThread(state.route.type === 'new' ? state.route.projectId : s?.projectId || null) },
+      { group: gActions, icon: 'folder-plus', label: t('sidebar.addProject'), run: () => openAddProject() },
+      { group: gActions, icon: 'file-diff', label: state.ui.diffDrawer ? t('drawers.palette.hideChanges') : t('drawers.palette.showChanges'), run: () => toggleUI('diffDrawer') },
+      { group: gActions, icon: 'terminal-2', label: state.ui.terminalDrawer ? t('drawers.palette.hideTerminal') : t('drawers.palette.showTerminal'), run: () => toggleUI('terminalDrawer') },
+      { group: gActions, icon: 'layout-sidebar-right', label: state.ui.infoCard ? t('drawers.palette.hideInfo') : t('drawers.palette.showInfo'), run: () => toggleUI('infoCard') },
+      { group: gActions, icon: 'folder-open', label: t('common.openInFileManager', { app: fileManagerName() }), run: () => openExplorer(contextCwd()) },
+      { group: gActions, icon: 'settings', label: t('drawers.palette.settings'), run: () => openSettings('general') },
+      { group: gActions, icon: 'palette', label: t('drawers.palette.settingsAppearance'), run: () => openSettings('appearance') },
+      { group: gActions, icon: 'message', label: t('drawers.palette.settingsChat'), run: () => openSettings('chat') },
+      { group: gActions, icon: 'file-diff', label: t('drawers.palette.settingsDiffs'), run: () => openSettings('diffs') },
+      { group: gActions, icon: 'terminal-2', label: t('drawers.palette.settingsTerminal'), run: () => openSettings('terminal') },
+      { group: gActions, icon: 'cpu', label: t('drawers.palette.settingsProviders'), run: () => openSettings('providers') },
+      { group: gActions, icon: 'shield-lock', label: t('drawers.palette.settingsAgents'), run: () => openSettings('agents') },
+      { group: gActions, icon: 'server', label: t('drawers.palette.settingsConnections'), run: () => openSettings('connections') },
+      { group: gActions, icon: 'adjustments', label: t('drawers.palette.settingsMaintenance'), run: () => openSettings('maintenance') },
       ...HUB_ITEMS.map((item) => ({
-        group: 'Workspace',
+        group: gWorkspace,
         iconHtml: HUB_ICONS[item.id],
-        label: item.label,
-        hint: 'Open section',
+        label: hubLabel(item),
+        hint: t('drawers.palette.openSection'),
         run: () => openHub(item.id),
       })),
     ]
     if (s && (s.status === 'running' || s.status === 'waiting-approval')) {
-      list.unshift({ group: 'Actions', icon: 'player-stop', label: 'Stop current run', run: () => stop() })
+      list.unshift({ group: gActions, icon: 'player-stop', label: t('drawers.palette.stopRun'), run: () => stop() })
     }
-    if (s && s.status !== 'settled') list.push({ group: 'Actions', icon: 'archive', label: 'Settle this thread', run: () => settleThread(s.id) })
-    if (s) list.push({ group: 'Actions', icon: 'git-branch', label: 'Handoff to fresh thread', hint: '/handoff', run: () => handoffThread(s.id) })
-    for (const t of state.threads) {
-      const p = t.projectId ? projectById(t.projectId) : null
-      list.push({ group: 'Threads', icon: t.status === 'settled' ? 'archive' : 'message', label: t.title || 'Untitled thread', hint: `${p ? p.name + ' · ' : ''}${relTime(t.updatedAt)}`, run: () => openThread(t.id) })
+    if (s && s.status !== 'settled') list.push({ group: gActions, icon: 'archive', label: t('drawers.palette.settleThis'), run: () => settleThread(s.id) })
+    if (s) list.push({ group: gActions, icon: 'git-branch', label: t('drawers.palette.handoff'), hint: '/handoff', run: () => handoffThread(s.id) })
+    for (const th of state.threads) {
+      const p = th.projectId ? projectById(th.projectId) : null
+      const rel = fmtRelTime(th.updatedAt, { short: true })
+      list.push({
+        group: gThreads,
+        icon: th.status === 'settled' ? 'archive' : 'message',
+        label: th.title || t('common.untitledThread'),
+        hint: p ? t('drawers.palette.threadHint', { project: bidi(p.name), time: rel }) : rel,
+        run: () => openThread(th.id),
+      })
     }
     const orderedProjects = state.projects.slice()
     const pOrder = state.settings?.projectOrder || 'recent'
     if (pOrder === 'name') {
-      orderedProjects.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+      const col = collator()
+      orderedProjects.sort((a, b) => col.compare(a.name, b.name))
     } else if (pOrder === 'created') {
       orderedProjects.sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0))
     } else {
       const latestFor = (p) => {
         const ts = state.threads
-          .filter((t) => t.projectId === p.id)
-          .reduce((m, t) => Math.max(m, Date.parse(t.updatedAt) || 0), 0)
+          .filter((th) => th.projectId === p.id)
+          .reduce((m, th) => Math.max(m, Date.parse(th.updatedAt) || 0), 0)
         return ts || Date.parse(p.createdAt || 0) || 0
       }
       orderedProjects.sort((a, b) => latestFor(b) - latestFor(a))
     }
     for (const p of orderedProjects) {
-      list.push({ group: 'Projects', icon: 'folder', label: p.name, hint: 'New thread', run: () => newThread(p.id) })
+      list.push({ group: gProjects, icon: 'folder', label: p.name, hint: t('common.newThread'), run: () => newThread(p.id) })
     }
     for (const p of state.providers) {
-      list.push({ group: 'Providers', iconHtml: providerLogoHtml(p, 'cpu'), label: p.name, hint: p.enabled ? (p.available ? 'Ready' : 'Unavailable') : 'Disabled', run: () => openSettings('providers') })
+      list.push({
+        group: gProviders,
+        iconHtml: providerLogoHtml(p, 'cpu'),
+        label: p.name,
+        hint: p.enabled
+          ? (p.available ? t('drawers.palette.providerReady') : t('drawers.palette.providerUnavailable'))
+          : t('drawers.palette.providerDisabled'),
+        run: () => openSettings('providers'),
+      })
     }
     return list
   }
 
-  function score(item, q) {
+  function score(item, q, loc) {
     if (!q) return 1
-    const label = item.label.toLowerCase()
+    const label = item.label.toLocaleLowerCase(loc)
     if (label.startsWith(q)) return 3
     if (label.includes(q)) return 2
     // subsequence match
     let i = 0
     for (const ch of label) if (ch === q[i]) i++
     if (i === q.length) return 1
-    return (item.hint || '').toLowerCase().includes(q) ? 0.5 : 0
+    return (item.hint || '').toLocaleLowerCase(loc).includes(q) ? 0.5 : 0
   }
 
   function open() {
     if (modal) { modal.el.querySelector('input').select(); return }
     const box = el(`<div class="palette">
-      <label class="palette-input">${icon('search')}<input placeholder="Search threads, projects, providers, actions" aria-label="Command palette" autofocus spellcheck="false" /><kbd>Esc</kbd></label>
+      <label class="palette-input">${icon('search')}<input dir="auto" placeholder="${esc(t('drawers.palette.placeholder'))}" aria-label="${esc(t('drawers.palette.aria'))}" autofocus spellcheck="false" /><kbd dir="ltr">${esc(t('settings.keys.esc'))}</kbd></label>
       <div class="palette-list" role="listbox"></div>
     </div>`)
     const input = box.querySelector('input')
+    const kbdEl = box.querySelector('kbd')
     const listEl = box.querySelector('.palette-list')
-    const all = actions()
+    let all = actions()
     let shown = []
     let sel = 0
 
     function render() {
-      const q = input.value.trim().toLowerCase()
-      shown = all.map((it) => ({ it, s: score(it, q) })).filter((x) => x.s > 0)
+      const loc = getResolvedLocale()
+      const q = input.value.trim().toLocaleLowerCase(loc)
+      shown = all.map((it) => ({ it, s: score(it, q, loc) })).filter((x) => x.s > 0)
       if (q) shown.sort((a, b) => b.s - a.s)
       shown = shown.map((x) => x.it).slice(0, 60)
       sel = Math.min(sel, Math.max(0, shown.length - 1))
@@ -254,10 +289,19 @@ export function mountPalette() {
       shown.forEach((it, i) => {
         if (!q && it.group !== group) { group = it.group; html += `<div class="palette-group">${esc(group)}</div>` }
         html += `<button type="button" class="palette-item${i === sel ? ' sel' : ''}" data-i="${i}" role="option" aria-selected="${i === sel}">
-          ${it.iconHtml || icon(it.icon)}<span class="grow">${esc(it.label)}</span>${it.hint ? `<span class="hint">${esc(it.hint)}</span>` : ''}</button>`
+          ${it.iconHtml || icon(it.icon)}<span class="grow" dir="auto">${esc(it.label)}</span>${it.hint ? `<span class="hint">${esc(it.hint)}</span>` : ''}</button>`
       })
-      listEl.innerHTML = html || `<div class="palette-empty">No results</div>`
+      listEl.innerHTML = html || `<div class="palette-empty">${esc(t('drawers.palette.noResults'))}</div>`
       listEl.querySelector('.sel')?.scrollIntoView({ block: 'nearest' })
+    }
+
+    refreshOpenPalette = () => {
+      all = actions()
+      input.placeholder = t('drawers.palette.placeholder')
+      input.setAttribute('aria-label', t('drawers.palette.aria'))
+      if (kbdEl) kbdEl.textContent = t('settings.keys.esc')
+      modal?.el?.setAttribute('aria-label', t('drawers.palette.aria'))
+      render()
     }
 
     function choose(i) {
@@ -286,7 +330,15 @@ export function mountPalette() {
       }
     })
 
-    modal = openModal(box, { top: true, label: 'Command palette', onClose: () => { modal = null; if (state.ui.palette) setUI({ palette: false }) } })
+    modal = openModal(box, {
+      top: true,
+      label: t('drawers.palette.aria'),
+      onClose: () => {
+        modal = null
+        refreshOpenPalette = null
+        if (state.ui.palette) setUI({ palette: false })
+      },
+    })
     render()
   }
 
@@ -297,4 +349,5 @@ export function mountPalette() {
     if (state.ui.palette) open()
     else close()
   })
+  on('locale', () => { if (refreshOpenPalette) refreshOpenPalette() })
 }

@@ -6,7 +6,8 @@
 import { state, on, providerById } from '../../core/store.js'
 import { api } from '../../core/api.js'
 import { renderMarkdown } from '../../core/markdown.js'
-import { icon, esc, el, fmtNum, fmtClock } from '../../core/util.js'
+import { icon, esc, el } from '../../core/util.js'
+import { t, tp, fmtDuration, fmtClock, fmtCompact } from '../../core/i18n.js'
 import { modelLogoHtml } from '../../lib/modelLogos.js'
 import { openModal } from './modal.js'
 
@@ -22,21 +23,11 @@ function toolGlyph(name) {
   return 'cpu'
 }
 
-function fmtDur(ms) {
-  if (!Number.isFinite(ms) || ms <= 0) return ''
-  if (ms < 1000) return `${(ms / 1000).toFixed(1)}s`
-  const secs = ms / 1000
-  if (secs < 60) return `${secs.toFixed(1)}s`
-  const m = Math.floor(secs / 60)
-  const s = Math.floor(secs % 60)
-  return s ? `${m}m ${s}s` : `${m}m`
-}
-
 function roleMonogram(role, agentType) {
   const words = String(role || '').trim().split(/[\s\-_/]+/).filter(Boolean)
   if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase()
   if (words.length === 1 && words[0].length >= 2) return words[0].slice(0, 2).toUpperCase()
-  return agentType === 'worker' ? 'WK' : 'RS'
+  return agentType === 'worker' ? t('subagent.monogram.worker') : t('subagent.monogram.research')
 }
 
 export function renderSubagentEntriesHtml(entries, fallback = {}) {
@@ -44,17 +35,17 @@ export function renderSubagentEntriesHtml(entries, fallback = {}) {
   if (!list.length) {
     const bits = []
     if (fallback.prompt) {
-      bits.push(`<div class="sub-chat-prompt"><div class="sub-chat-k">Task</div><div class="sub-chat-prompt-text">${esc(fallback.prompt)}</div></div>`)
+      bits.push(`<div class="sub-chat-prompt"><div class="sub-chat-k">${esc(t('subagent.entry.task'))}</div><div class="sub-chat-prompt-text" dir="auto">${esc(fallback.prompt)}</div></div>`)
     }
     if (Array.isArray(fallback.childSteps) && fallback.childSteps.length) {
-      bits.push(`<div class="sub-chat-tools-fallback">${fallback.childSteps.map((line) => `<div class="sub-child-row"><span class="work-dot"></span><span>${esc(line)}</span></div>`).join('')}</div>`)
+      bits.push(`<div class="sub-chat-tools-fallback">${fallback.childSteps.map((line) => `<div class="sub-child-row"><span class="work-dot"></span><span dir="auto">${esc(line)}</span></div>`).join('')}</div>`)
     }
     if (fallback.output) {
-      bits.push(`<div class="sub-chat-msg"><div class="sub-chat-k">Report</div><div class="prose">${renderMarkdown(fallback.output)}</div></div>`)
+      bits.push(`<div class="sub-chat-msg"><div class="sub-chat-k">${esc(t('subagent.entry.report'))}</div><div class="prose" dir="auto">${renderMarkdown(fallback.output)}</div></div>`)
     } else if (fallback.running) {
-      bits.push(`<div class="sub-chat-empty"><span class="work-spin"></span><span>Subagent is working in its own context…</span></div>`)
+      bits.push(`<div class="sub-chat-empty"><span class="work-spin"></span><span>${esc(t('subagent.empty.working'))}</span></div>`)
     } else {
-      bits.push(`<div class="sub-chat-empty">No detailed transcript captured for this subagent.</div>`)
+      bits.push(`<div class="sub-chat-empty">${esc(t('subagent.empty.noTranscript'))}</div>`)
     }
     return bits.join('')
   }
@@ -62,9 +53,10 @@ export function renderSubagentEntriesHtml(entries, fallback = {}) {
   return list.map((e, idx) => {
     const ts = e.timestamp ? `<span class="sub-chat-ts num">${esc(fmtClock(e.timestamp))}</span>` : ''
     if (e.kind === 'prompt') {
+      const promptTitle = !e.title || e.title === 'Task' ? t('subagent.entry.task') : e.title
       return `<div class="sub-chat-prompt">
-        <div class="sub-chat-row-head"><span class="sub-chat-k">${esc(e.title || 'Task')}</span>${ts}</div>
-        <div class="sub-chat-prompt-text">${esc(e.text)}</div>
+        <div class="sub-chat-row-head"><span class="sub-chat-k">${esc(promptTitle)}</span>${ts}</div>
+        <div class="sub-chat-prompt-text" dir="auto">${esc(e.text)}</div>
       </div>`
     }
     if (e.kind === 'thinking') {
@@ -73,11 +65,11 @@ export function renderSubagentEntriesHtml(entries, fallback = {}) {
       return `<details class="sub-chat-think" data-sub-idx="${idx}">
         <summary>
           ${icon('brain', 'ti-xs')}
-          <span class="sub-think-lbl">Thinking</span>
-          <span class="sub-think-preview truncate">${esc(short)}</span>
+          <span class="sub-think-lbl">${esc(t('subagent.entry.thinking'))}</span>
+          <span class="sub-think-preview truncate" dir="auto">${esc(short)}</span>
           ${ts}
         </summary>
-        <div class="sub-chat-think-body">${esc(e.text)}</div>
+        <div class="sub-chat-think-body" dir="auto">${esc(e.text)}</div>
       </details>`
     }
     if (e.kind === 'tool') {
@@ -86,37 +78,45 @@ export function renderSubagentEntriesHtml(entries, fallback = {}) {
       const isFail = st === 'failed'
       const glyph = toolGlyph(e.title)
       const right = isRun
-        ? `<span class="work-spin" aria-label="Running"></span>`
+        ? `<span class="work-spin" aria-label="${esc(t('subagent.status.running'))}"></span>`
         : isFail
-          ? `<span class="badge danger">Failed</span>`
+          ? `<span class="badge danger">${esc(t('subagent.status.failed'))}</span>`
           : `<span class="sub-done-ic">${icon('check', 'ti-xs')}</span>`
       const hasBody = !!(e.input || e.output)
       return `<details class="sub-chat-tool${isRun ? ' is-running' : ''}${isFail ? ' is-failed' : ''}" data-sub-idx="${idx}">
         <summary>
           ${icon(glyph, 'ti-xs')}
-          <span class="sub-tool-name">${esc(e.title)}</span>
-          <span class="sub-tool-arg truncate">${esc(e.text)}</span>
+          <span class="sub-tool-name" dir="ltr">${esc(e.title)}</span>
+          <span class="sub-tool-arg truncate" dir="ltr">${esc(e.text)}</span>
           <span class="grow"></span>
           ${ts}
           ${right}
         </summary>
         ${hasBody ? `<div class="sub-chat-tool-body">
-          ${e.input ? `<div class="sub-chat-k">Input</div><pre class="sub-chat-pre">${esc(e.input)}</pre>` : ''}
-          ${e.output ? `<div class="sub-chat-k">Output</div><pre class="sub-chat-pre">${esc(e.output)}</pre>` : ''}
-        </div>` : `<div class="sub-chat-tool-body muted">No input/output captured yet.</div>`}
+          ${e.input ? `<div class="sub-chat-k">${esc(t('subagent.entry.input'))}</div><pre class="sub-chat-pre" dir="ltr">${esc(e.input)}</pre>` : ''}
+          ${e.output ? `<div class="sub-chat-k">${esc(t('subagent.entry.output'))}</div><pre class="sub-chat-pre" dir="ltr">${esc(e.output)}</pre>` : ''}
+        </div>` : `<div class="sub-chat-tool-body muted">${esc(t('subagent.empty.noIo'))}</div>`}
       </details>`
     }
     if (e.kind === 'error') {
-      return `<div class="sub-chat-err">${icon('alert-triangle', 'ti-xs')}<span>${esc(e.text)}</span></div>`
+      return `<div class="sub-chat-err">${icon('alert-triangle', 'ti-xs')}<span dir="auto">${esc(e.text)}</span></div>`
     }
-    const isReport = String(e.title || '').toLowerCase().includes('report')
+    const rawTitle = String(e.title || '')
+    const isReport = e.kind === 'report' || rawTitle.toLowerCase().includes('report')
+    const displayTitle = !rawTitle
+      ? t('subagent.entry.assistant')
+      : rawTitle.toLowerCase() === 'report'
+        ? t('subagent.entry.report')
+        : rawTitle.toLowerCase() === 'assistant'
+          ? t('subagent.entry.assistant')
+          : rawTitle
     return `<div class="sub-chat-msg${isReport ? ' is-report' : ''}">
       <div class="sub-chat-row-head">
-        <span class="sub-chat-k">${esc(e.title || 'Assistant')}</span>
-        ${e.status === 'running' ? `<span class="badge info">Streaming…</span>` : ''}
+        <span class="sub-chat-k">${esc(displayTitle)}</span>
+        ${e.status === 'running' ? `<span class="badge info">${esc(t('subagent.status.streaming'))}</span>` : ''}
         ${ts}
       </div>
-      <div class="prose">${renderMarkdown(e.text || '')}</div>
+      <div class="prose" dir="auto">${renderMarkdown(e.text || '')}</div>
     </div>`
   }).join('')
 }
@@ -131,6 +131,7 @@ export function openSubagentModal({ messageId, stepId, initialStep, modelFallbac
   let liveFetched = null
   let pollTimer = null
   let unsub = null
+  let unsubLocale = null
   let modal = null
   const openIndices = new Set()
 
@@ -199,20 +200,22 @@ export function openSubagentModal({ messageId, stepId, initialStep, modelFallbac
     const failed = status === 'failed'
     const prov = sub.providerId ? providerById(sub.providerId) : null
     const modelId = sub.modelId || modelFallback || ''
-    const modelLbl = sub.modelLabel || modelFallback || 'Subagent'
-    const role = sub.role || currentStep?.summary || 'Subagent'
+    const modelLbl = sub.modelLabel || modelFallback || t('subagent.fallbackName')
+    const role = sub.role || currentStep?.summary || t('subagent.fallbackName')
     const mono = roleMonogram(role, sub.agentType)
-    const modeLbl = sub.agentType === 'worker' ? 'Worker' : (sub.agentType || 'Research')
-    const dur = fmtDur(durationMs)
+    const modeLbl = sub.agentType === 'worker'
+      ? t('subagent.mode.worker')
+      : (!sub.agentType || sub.agentType === 'research' ? t('subagent.mode.research') : sub.agentType)
+    const dur = durationMs > 0 ? fmtDuration(durationMs) : ''
     const tokText = (sub.inputTokens != null || sub.outputTokens != null)
-      ? `${fmtNum(sub.inputTokens || 0)} in · ${fmtNum(sub.outputTokens || 0)} out`
+      ? t('subagent.tokens', { input: fmtCompact(sub.inputTokens || 0), output: fmtCompact(sub.outputTokens || 0) })
       : ''
 
     const statusPill = running
-      ? `<span class="badge info"><span class="work-spin" style="width:10px;height:10px"></span>Running</span>`
+      ? `<span class="badge info"><span class="work-spin" style="width:10px;height:10px"></span>${esc(t('subagent.status.running'))}</span>`
       : failed
-        ? `<span class="badge danger">Failed</span>`
-        : `<span class="badge ok">Completed</span>`
+        ? `<span class="badge danger">${esc(t('subagent.status.failed'))}</span>`
+        : `<span class="badge ok">${esc(t('subagent.status.completed'))}</span>`
 
     const entriesHtml = renderSubagentEntriesHtml(sub.entries, {
       prompt: sub.fullPrompt || sub.promptPreview,
@@ -230,24 +233,24 @@ export function openSubagentModal({ messageId, stepId, initialStep, modelFallbac
           </span>
           <div class="min-w-0">
             <div class="sub-modal-title-row">
-              <h2 class="modal-title truncate">${esc(role)}</h2>
+              <h2 class="modal-title truncate" dir="auto">${esc(role)}</h2>
               ${statusPill}
             </div>
             <div class="sub-modal-meta">
               <span class="sub-detail-pill">${esc(modeLbl)}</span>
-              ${modelLbl ? `<span class="sub-detail-pill">${esc(modelLbl)}</span>` : ''}
-              ${sub.toolCount ? `<span class="sub-detail-pill num">${sub.toolCount} tool call${sub.toolCount === 1 ? '' : 's'}</span>` : ''}
+              ${modelLbl ? `<span class="sub-detail-pill" dir="ltr">${esc(modelLbl)}</span>` : ''}
+              ${sub.toolCount ? `<span class="sub-detail-pill num">${esc(tp('subagent.toolCalls', sub.toolCount))}</span>` : ''}
               ${dur ? `<span class="sub-detail-pill num">${esc(dur)}</span>` : ''}
               ${tokText ? `<span class="sub-detail-pill num">${esc(tokText)}</span>` : ''}
             </div>
           </div>
         </div>
         <div class="sub-modal-actions">
-          ${sub.conversationId ? `<button type="button" class="btn sm btn-ghost" data-sub-refresh title="Reload live transcript">${icon('refresh', 'ti-xs')}Refresh</button>` : ''}
-          <button type="button" class="close-orb" data-sub-close aria-label="Close">${icon('x')}</button>
+          ${sub.conversationId ? `<button type="button" class="btn sm btn-ghost" data-sub-refresh title="${esc(t('subagent.refreshTitle'))}">${icon('refresh', 'ti-xs')}${esc(t('common.refresh'))}</button>` : ''}
+          <button type="button" class="close-orb" data-sub-close aria-label="${esc(t('common.close'))}">${icon('x')}</button>
         </div>
       </div>
-      ${running && sub.currentAction ? `<div class="sub-modal-livebar"><span class="work-spin"></span><span class="truncate">${esc(sub.currentAction)}</span></div>` : ''}
+      ${running && sub.currentAction ? `<div class="sub-modal-livebar"><span class="work-spin"></span><span class="truncate" dir="auto">${esc(sub.currentAction)}</span></div>` : ''}
       <div class="sub-modal-body">${entriesHtml}</div>`
 
     box.querySelectorAll('details[data-sub-idx]').forEach((d) => {
@@ -269,13 +272,18 @@ export function openSubagentModal({ messageId, stepId, initialStep, modelFallbac
   unsub = on('message:update', (ev) => {
     if (ev?.id === messageId) render()
   })
+  unsubLocale = on('locale', () => {
+    modal?.setLabel(t('subagent.modalLabel'))
+    render()
+  })
 
   render()
   modal = openModal(box, {
-    label: 'Subagent Chat',
+    label: t('subagent.modalLabel'),
     onClose: () => {
       clearInterval(pollTimer)
       if (unsub) unsub()
+      if (unsubLocale) unsubLocale()
       activeClose = null
     },
   })

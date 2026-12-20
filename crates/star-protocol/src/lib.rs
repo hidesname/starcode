@@ -764,6 +764,12 @@ fn default_ssh_timeout_secs() -> u64 {
 fn default_update_channel() -> String {
     "stable".into()
 }
+fn default_locale() -> String {
+    "auto".into()
+}
+
+/// UI locales accepted by `AppSettings::locale` (`"auto"` = follow the OS / WebView2 language).
+pub const SUPPORTED_LOCALES: &[&str] = &["auto", "en", "es", "de", "fr", "ja", "zh-CN", "ar"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -829,6 +835,10 @@ pub struct AppSettings {
     /// Blur email addresses across Providers, Accounts, and Usage until clicked.
     #[serde(default = "default_true")]
     pub blur_emails: bool,
+    /// UI language: `"auto"` (follow the OS / WebView2 language) or one of
+    /// `"en" | "es" | "de" | "fr" | "ja" | "zh-CN" | "ar"` (see `SUPPORTED_LOCALES`).
+    #[serde(default = "default_locale")]
+    pub locale: String,
 
     // ── Chat & Composer ──
     /// Submit shortcut: `"enter"` (Enter sends, Shift+Enter newline) or `"mod-enter"` (Ctrl+Enter sends).
@@ -930,6 +940,7 @@ impl Default for AppSettings {
             chat_font_size: default_chat_font_size(),
             compact_density: false,
             blur_emails: true,
+            locale: default_locale(),
             send_key: default_send_key(),
             show_context_ring: true,
             expand_work_by_default: false,

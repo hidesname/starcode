@@ -1,6 +1,8 @@
 // src/api.js — HTTP helpers for every endpoint in docs/API.md and an
 // auto-reconnecting WebSocket client for /ws.
 
+import { t } from './i18n.js'
+
 export class ApiError extends Error {
   constructor(status, message, body) {
     super(message)
@@ -20,7 +22,7 @@ async function request(method, url, body) {
   try {
     resp = await fetch(url, opts)
   } catch (err) {
-    throw new ApiError(0, 'Star Code daemon is unreachable', null)
+    throw new ApiError(0, t('api.error.unreachable'), null)
   }
   const text = await resp.text()
   let data = null
@@ -29,7 +31,7 @@ async function request(method, url, body) {
   }
   if (!resp.ok) {
     const msg = (data && typeof data === 'object' && (data.error || data.message)) ||
-      (typeof data === 'string' && data) || `${resp.status} ${resp.statusText}`
+      (typeof data === 'string' && data) || t('api.error.http', { status: resp.status, statusText: resp.statusText })
     throw new ApiError(resp.status, String(msg), data)
   }
   return data
@@ -70,7 +72,7 @@ export const api = {
     let data = null
     if (text) { try { data = JSON.parse(text) } catch { data = text } }
     if (!resp.ok) {
-      const msg = (data && typeof data === 'object' && (data.error || data.message)) || `${resp.status} ${resp.statusText}`
+      const msg = (data && typeof data === 'object' && (data.error || data.message)) || t('api.error.http', { status: resp.status, statusText: resp.statusText })
       throw new ApiError(resp.status, String(msg), data)
     }
     return data
@@ -127,7 +129,7 @@ export const api = {
     let data = null
     if (text) { try { data = JSON.parse(text) } catch { data = text } }
     if (!resp.ok) {
-      const msg = (data && typeof data === 'object' && (data.error || data.message)) || `${resp.status} ${resp.statusText}`
+      const msg = (data && typeof data === 'object' && (data.error || data.message)) || t('api.error.http', { status: resp.status, statusText: resp.statusText })
       throw new ApiError(resp.status, String(msg), data)
     }
     return data

@@ -1102,6 +1102,9 @@ async fn save_settings(
     if !matches!(settings.update_channel.as_str(), "stable" | "nightly") {
         settings.update_channel = "stable".into();
     }
+    if !star_protocol::SUPPORTED_LOCALES.contains(&settings.locale.as_str()) {
+        settings.locale = "auto".into();
+    }
     let ep = settings.telemetry_endpoint.trim().trim_end_matches('/').to_string();
     if ep.is_empty() || ep.starts_with("https://") || ep.starts_with("http://") {
         settings.telemetry_endpoint = ep;

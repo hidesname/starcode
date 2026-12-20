@@ -5,6 +5,7 @@
 import { state, on, setUI, activeSummary, contextProject } from '../core/store.js'
 import { renameThread, toggleUI } from '../core/actions.js'
 import { icon, esc } from '../core/util.js'
+import { t, has } from '../core/i18n.js'
 import { projectTileHtml, isImageProjectIcon } from '../lib/projectIcon.js'
 import { HUB_META, HUB_ICONS } from './hubView.js'
 
@@ -15,36 +16,82 @@ const WIN_ICON_CLOSE = `<svg class="win-glyph" viewBox="0 0 12 12" aria-hidden="
 
 export function mountTopbar(root) {
   const isDesktop = !!window.__STAR_DESKTOP__
+  let isMaximized = document.documentElement.classList.contains('is-maximized')
+
+  function hubLabel(id) {
+    const meta = HUB_META[id]
+    if (meta?.labelKey) return t(meta.labelKey)
+    if (has(`hub.${id}.title`)) return t(`hub.${id}.title`)
+    return meta ? meta.label : id
+  }
 
   root.innerHTML = `
-    <button type="button" class="icon-btn menu-toggle" data-act="menu" aria-label="Open sidebar">${icon('menu-2')}</button>
+    <button type="button" class="icon-btn menu-toggle" data-act="menu" aria-label="${esc(t('topbar.openSidebarAria'))}">${icon('menu-2')}</button>
     <div class="crumb" data-crumb></div>
     <div class="topbar-actions">
-      <button type="button" class="topbar-update-pill hidden" data-update-pill title="A newer Star Code version is available"></button>
-      <button type="button" class="icon-btn" data-act="terminalDrawer" title="Terminal" aria-label="Toggle terminal">${icon('terminal-2')}</button>
-      <button type="button" class="icon-btn" data-act="diffDrawer" title="Changes" aria-label="Toggle changes">${icon('file-diff')}</button>
-      <button type="button" class="icon-btn" data-act="infoCard" title="Workspace info" aria-label="Toggle workspace info">${icon('layout-sidebar-right')}</button>
+      <button type="button" class="topbar-update-pill hidden" data-update-pill title="${esc(t('topbar.update.title'))}"></button>
+      <button type="button" class="icon-btn" data-act="terminalDrawer" title="${esc(t('topbar.terminalTitle'))}" aria-label="${esc(t('topbar.terminalAria'))}">${icon('terminal-2')}</button>
+      <button type="button" class="icon-btn" data-act="diffDrawer" title="${esc(t('topbar.changesTitle'))}" aria-label="${esc(t('topbar.changesAria'))}">${icon('file-diff')}</button>
+      <button type="button" class="icon-btn" data-act="infoCard" title="${esc(t('topbar.infoTitle'))}" aria-label="${esc(t('topbar.infoAria'))}">${icon('layout-sidebar-right')}</button>
     </div>
     ${isDesktop ? `
       <span class="win-sep" aria-hidden="true"></span>
-      <div class="win-controls" role="group" aria-label="Window controls">
-        <button type="button" class="win-btn" data-win="min" title="Minimize" aria-label="Minimize">${WIN_ICON_MIN}</button>
-        <button type="button" class="win-btn" data-win="max" title="Maximize" aria-label="Maximize">${WIN_ICON_MAX}</button>
-        <button type="button" class="win-btn win-close" data-win="close" title="Close" aria-label="Close">${WIN_ICON_CLOSE}</button>
+      <div class="win-controls" role="group" aria-label="${esc(t('topbar.win.groupAria'))}">
+        <button type="button" class="win-btn" data-win="min" title="${esc(t('topbar.win.minimize'))}" aria-label="${esc(t('topbar.win.minimize'))}">${WIN_ICON_MIN}</button>
+        <button type="button" class="win-btn" data-win="max" title="${esc(t('topbar.win.maximize'))}" aria-label="${esc(t('topbar.win.maximize'))}">${WIN_ICON_MAX}</button>
+        <button type="button" class="win-btn win-close" data-win="close" title="${esc(t('common.close'))}" aria-label="${esc(t('common.close'))}">${WIN_ICON_CLOSE}</button>
       </div>` : ''}`
 
   const crumb = root.querySelector('[data-crumb]')
+  const menuBtn = root.querySelector('[data-act="menu"]')
+  const termBtn = root.querySelector('[data-act="terminalDrawer"]')
+  const diffBtn = root.querySelector('[data-act="diffDrawer"]')
+  const infoBtn = root.querySelector('[data-act="infoCard"]')
+  const minBtn = root.querySelector('[data-win="min"]')
   const maxBtn = root.querySelector('[data-win="max"]')
+  const closeBtn = root.querySelector('[data-win="close"]')
   const updatePill = root.querySelector('[data-update-pill]')
+
+  function syncMaxButton() {
+    if (!maxBtn) return
+    const lbl = isMaximized ? t('topbar.win.restore') : t('topbar.win.maximize')
+    maxBtn.innerHTML = isMaximized ? WIN_ICON_RESTORE : WIN_ICON_MAX
+    maxBtn.title = lbl
+    maxBtn.setAttribute('aria-label', lbl)
+  }
+
+  function applyLocaleChrome() {
+    menuBtn?.setAttribute('aria-label', t('topbar.openSidebarAria'))
+    if (updatePill) updatePill.title = t('topbar.update.title')
+    if (termBtn) {
+      termBtn.title = t('topbar.terminalTitle')
+      termBtn.setAttribute('aria-label', t('topbar.terminalAria'))
+    }
+    if (diffBtn) {
+      diffBtn.title = t('topbar.changesTitle')
+      diffBtn.setAttribute('aria-label', t('topbar.changesAria'))
+    }
+    if (infoBtn) {
+      infoBtn.title = t('topbar.infoTitle')
+      infoBtn.setAttribute('aria-label', t('topbar.infoAria'))
+    }
+    if (winGroup) winGroup.setAttribute('aria-label', t('topbar.win.groupAria'))
+    if (minBtn) {
+      minBtn.title = t('topbar.win.minimize')
+      minBtn.setAttribute('aria-label', t('topbar.win.minimize'))
+    }
+    syncMaxButton()
+    if (closeBtn) {
+      closeBtn.title = t('common.close')
+      closeBtn.setAttribute('aria-label', t('common.close'))
+    }
+  }
 
   if (isDesktop) {
     window.__starSyncMaximized = (maximized) => {
-      document.documentElement.classList.toggle('is-maximized', !!maximized)
-      if (maxBtn) {
-        maxBtn.innerHTML = maximized ? WIN_ICON_RESTORE : WIN_ICON_MAX
-        maxBtn.title = maximized ? 'Restore' : 'Maximize'
-        maxBtn.setAttribute('aria-label', maximized ? 'Restore' : 'Maximize')
-      }
+      isMaximized = !!maximized
+      document.documentElement.classList.toggle('is-maximized', isMaximized)
+      syncMaxButton()
     }
   }
 
@@ -112,24 +159,23 @@ export function mountTopbar(root) {
   function render() {
     if (crumb.querySelector('[contenteditable="true"]')) return
     if (state.route.type === 'hub') {
-      const meta = HUB_META[state.route.hub]
       crumb.innerHTML = `
         <span class="crumb-hub-ic">${HUB_ICONS[state.route.hub] || ''}</span>
-        <span class="crumb-proj">Workspace</span>
+        <span class="crumb-proj">${esc(t('topbar.crumb.workspace'))}</span>
         <span class="crumb-sep">/</span>
-        <span class="crumb-title">${esc(meta ? meta.label : state.route.hub)}</span>`
+        <span class="crumb-title" dir="auto">${esc(hubLabel(state.route.hub))}</span>`
       return
     }
     const p = contextProject()
     const s = state.route.type === 'thread' ? activeSummary() : null
-    const title = s ? (s.title || 'Untitled thread') : 'New thread'
+    const title = s ? (s.title || t('common.untitledThread')) : t('common.newThread')
     const hasImg = p && isImageProjectIcon(p.icon)
     crumb.innerHTML = `
       <span class="crumb-tile${hasImg ? ' has-img' : ''}">${p ? projectTileHtml(p) : ''}</span>
-      <span class="crumb-proj" title="${esc(p ? p.path : '')}">${esc(p ? p.name : 'No project')}</span>
+      <span class="crumb-proj" dir="auto" title="${esc(p ? p.path : '')}">${esc(p ? p.name : t('common.noProject'))}</span>
       <span class="crumb-sep">/</span>
-      <span class="crumb-title" title="${s ? 'Double-click to rename' : ''}">${esc(title)}</span>
-      ${s && s.branch ? `<span class="crumb-branch">${icon('git-branch')}${esc(s.branch)}</span>` : ''}`
+      <span class="crumb-title" dir="auto" title="${s ? esc(t('topbar.crumb.renameHint')) : ''}">${esc(title)}</span>
+      ${s && s.branch ? `<span class="crumb-branch" dir="ltr">${icon('git-branch')}${esc(s.branch)}</span>` : ''}`
   }
 
   function renderToggles() {
@@ -144,7 +190,9 @@ export function mountTopbar(root) {
     if (!updatePill) return
     const u = state.availableUpdate
     if (u && u.updateAvailable) {
-      const label = u.latestVersion ? `Update ${u.latestVersion}` : 'Update available'
+      const label = u.latestVersion
+        ? t('topbar.update.version', { version: u.latestVersion })
+        : t('topbar.update.available')
       updatePill.innerHTML = `${icon('download', 'ti-xs')}<span>${esc(label)}</span>`
       updatePill.classList.remove('hidden')
     } else {
@@ -159,6 +207,11 @@ export function mountTopbar(root) {
   on('projects', render)
   on('ui', renderToggles)
   on('update', renderUpdatePill)
+  on('locale', () => {
+    applyLocaleChrome()
+    render()
+    renderUpdatePill()
+  })
   render()
   renderToggles()
   renderUpdatePill()

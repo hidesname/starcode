@@ -3,6 +3,7 @@
 // tables, rules, inline code, bold/italic/strike and http(s) links.
 
 import { esc, icon } from './util.js'
+import { t } from './i18n.js'
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([^\s`]*)?.*$/
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/
@@ -12,9 +13,9 @@ const LIST = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/
 const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
 
 export function codeBlockHtml(code, lang = '') {
-  return `<div class="code-block"><div class="code-head"><span>${esc(lang || 'code')}</span>` +
-    `<button type="button" class="code-copy" data-copy-code>${icon('copy')}<span>Copy</span></button></div>` +
-    `<pre><code>${esc(code)}</code></pre></div>`
+  return `<div class="code-block" dir="ltr"><div class="code-head"><span>${esc(lang || t('markdown.codeLabel'))}</span>` +
+    `<button type="button" class="code-copy" data-copy-code>${icon('copy')}<span>${esc(t('common.copy'))}</span></button></div>` +
+    `<pre dir="ltr"><code>${esc(code)}</code></pre></div>`
 }
 
 function safeUrl(url) {
@@ -30,7 +31,7 @@ export function inline(text) {
   let out = ''
   for (let i = 0; i < parts.length; i++) {
     if (i % 3 === 0) out += formatSpan(parts[i])
-    else if (i % 3 === 2) out += `<code>${esc(parts[i].replace(/^ (.+) $/, '$1'))}</code>`
+    else if (i % 3 === 2) out += `<code dir="ltr">${esc(parts[i].replace(/^ (.+) $/, '$1'))}</code>`
   }
   return out
 }
@@ -94,7 +95,7 @@ function renderList(lines) {
       head = task[2]
     }
     const body = it.body.join('\n').trim() ? renderMarkdown(it.body.join('\n')) : ''
-    html += `<li>${check}${inline(head)}${body}</li>`
+    html += `<li dir="auto">${check}${inline(head)}${body}</li>`
   }
   return html + `</${tag}>`
 }
@@ -123,7 +124,7 @@ export function renderMarkdown(src) {
     const hd = line.match(HEADING)
     if (hd) {
       const level = Math.min(4, hd[1].length)
-      out.push(`<h${level}>${inline(hd[2])}</h${level}>`)
+      out.push(`<h${level} dir="auto">${inline(hd[2])}</h${level}>`)
       i++
       continue
     }
@@ -136,7 +137,7 @@ export function renderMarkdown(src) {
         buf.push(lines[i].replace(QUOTE, ''))
         i++
       }
-      out.push(`<blockquote>${renderMarkdown(buf.join('\n'))}</blockquote>`)
+      out.push(`<blockquote dir="auto">${renderMarkdown(buf.join('\n'))}</blockquote>`)
       continue
     }
 
@@ -174,7 +175,7 @@ export function renderMarkdown(src) {
       buf.push(lines[i])
       i++
     }
-    out.push(`<p>${buf.map((l) => inline(l.trim())).join('<br>')}</p>`)
+    out.push(`<p dir="auto">${buf.map((l) => inline(l.trim())).join('<br>')}</p>`)
   }
   return out.join('')
 }

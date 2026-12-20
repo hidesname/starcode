@@ -1,5 +1,9 @@
 // src/util.js — small DOM, icon, time, popover and toast helpers shared by every component.
 
+import {
+  t, isRTL, fmtRelTime, fmtDateTime, fmtClock as i18nFmtClock, fmtTps as i18nFmtTps, fmtCompact,
+} from './i18n.js'
+
 // Icons in the provided sprite. Anything else comes from the supplementary
 // official Tabler sprite at /assets/icons/extra.svg (built from @tabler/icons).
 const BASE_ICONS = new Set([
@@ -10,6 +14,12 @@ const BASE_ICONS = new Set([
   'presentation', 'play', 'pause',
 ])
 
+// Directional icons that mirror horizontally under `[dir="rtl"] .icon-flip`.
+const FLIP_ICONS = new Set([
+  'chevron-left', 'chevron-right', 'arrow-left', 'arrow-right',
+  'arrow-back-up', 'layout-sidebar-right', 'list-details',
+])
+
 export function iconHref(name) {
   const file = BASE_ICONS.has(name) ? 'sprite' : 'extra'
   return `/assets/icons/${file}.svg#ti-${name}`
@@ -17,7 +27,8 @@ export function iconHref(name) {
 
 /** Tabler icon markup string. */
 export function icon(name, cls = '') {
-  return `<svg class="ti${cls ? ' ' + cls : ''}" aria-hidden="true"><use href="${iconHref(name)}"/></svg>`
+  const flip = FLIP_ICONS.has(name) && !(cls && /\bicon-flip\b/.test(cls)) ? ' icon-flip' : ''
+  return `<svg class="ti${flip}${cls ? ' ' + cls : ''}" aria-hidden="true"><use href="${iconHref(name)}"/></svg>`
 }
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
@@ -42,46 +53,26 @@ export function uid(prefix = '') {
   return prefix + r
 }
 
-/** Relative time: now, 9m, 12h, 1d, 3w, 5mo, 2y */
+/** Relative time (compact narrow units, e.g. now, 9m, 12h, 1d, 3w, 5m, 2y). */
 export function relTime(iso) {
-  const t = Date.parse(iso)
-  if (!Number.isFinite(t)) return ''
-  const s = Math.max(0, (Date.now() - t) / 1000)
-  if (s < 60) return 'now'
-  const m = s / 60
-  if (m < 60) return `${Math.floor(m)}m`
-  const h = m / 60
-  if (h < 24) return `${Math.floor(h)}h`
-  const d = h / 24
-  if (d < 7) return `${Math.floor(d)}d`
-  if (d < 30) return `${Math.floor(d / 7)}w`
-  if (d < 365) return `${Math.floor(d / 30)}mo`
-  return `${Math.floor(d / 365)}y`
+  return fmtRelTime(iso, { short: true })
 }
 
 export function fmtTime(iso) {
-  const t = new Date(iso)
-  if (Number.isNaN(t.getTime())) return ''
-  return t.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return fmtDateTime(iso)
 }
 
 /** Compact 24h response clock time, e.g. "12:03". */
 export function fmtClock(iso) {
-  const t = new Date(iso)
-  if (Number.isNaN(t.getTime())) return ''
-  return t.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
+  return i18nFmtClock(iso)
 }
 
 export function fmtTps(tps) {
-  if (tps == null || !Number.isFinite(tps) || tps <= 0) return ''
-  return `${tps >= 100 ? Math.round(tps) : tps.toFixed(1)} tok/s`
+  return i18nFmtTps(tps)
 }
 
 export function fmtNum(n) {
-  if (n == null) return ''
-  if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, '') + 'M'
-  if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k'
-  return String(n)
+  return fmtCompact(n)
 }
 
 export function basename(p) {
@@ -136,12 +127,13 @@ export function armed(btn, label) {
   const prevTitle = btn.getAttribute('title')
   const prevHtml = label ? btn.innerHTML : null
   if (label) btn.innerHTML = label
-  btn.setAttribute('title', 'Click again to confirm')
+  btn.setAttribute('title', t('util.armed.confirmTitle'))
   setTimeout(() => {
     if (btn.dataset.armed === '1') {
       delete btn.dataset.armed
       if (prevHtml != null) btn.innerHTML = prevHtml
       if (prevTitle != null) btn.setAttribute('title', prevTitle)
+      else btn.removeAttribute('title')
     }
   }, 2600)
   return false
@@ -201,8 +193,9 @@ export function openPopover(anchor, content, opts = {}) {
     let top = placement === 'top' ? r.top - ph - gap : r.bottom + gap
     let left
     const align = opts.align || 'start'
-    if (align === 'end') left = r.right - pw
-    else if (align === 'center') left = r.left + r.width / 2 - pw / 2
+    const rtl = isRTL()
+    if (align === 'center') left = r.left + r.width / 2 - pw / 2
+    else if ((align === 'end' && !rtl) || (align === 'start' && rtl)) left = r.right - pw
     else left = r.left
     left = clamp(left, 8, innerWidth - pw - 8)
     top = clamp(top, 8, innerHeight - ph - 8)
@@ -270,6 +263,6 @@ export function openDropdown(anchor, items, current, onPick, opts = {}) {
     })
     box.appendChild(b)
   }
-  if (!items.length) box.appendChild(el(`<div class="menu-label">${esc(opts.empty || 'Nothing to choose')}</div>`))
+  if (!items.length) box.appendChild(el(`<div class="menu-label">${esc(opts.empty || t('util.dropdown.empty'))}</div>`))
   return openPopover(anchor, box, { placement: opts.placement || 'bottom', align: opts.align || 'start' })
 }

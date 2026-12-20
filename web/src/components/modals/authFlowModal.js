@@ -5,7 +5,10 @@
 
 import { state, on, providerById } from '../../core/store.js'
 import { api } from '../../core/api.js'
-import { icon, esc, el, copyText, toast, relTime } from '../../core/util.js'
+import { icon, esc, el, copyText, toast } from '../../core/util.js'
+import {
+  t, tp, bidi, fmtReset, fmtDuration, fmtRelTime, fmtNumber, fmtPercent,
+} from '../../core/i18n.js'
 import { openModal } from './modal.js'
 import { providerLogoHtml } from '../../lib/modelLogos.js'
 import { OFFICIAL_PROVIDERS } from '../../lib/providerCatalog.js'
@@ -43,7 +46,7 @@ export function syncEmailBlurGlobal() {
     const revealed = isEmailRevealed(email)
     node.classList.toggle('is-revealed', revealed)
     node.setAttribute('aria-pressed', String(revealed))
-    node.setAttribute('title', revealed ? 'Click to blur email' : 'Click to reveal email')
+    node.setAttribute('title', revealed ? t('auth.email.blur') : t('auth.email.reveal'))
   })
 }
 
@@ -51,7 +54,7 @@ export function emailBlurHtml(email) {
   const clean = String(email || '').trim()
   if (!clean) return ''
   const revealed = isEmailRevealed(clean)
-  return `<button type="button" class="email-blur${revealed ? ' is-revealed' : ''}" data-email-toggle="${esc(clean)}" aria-pressed="${revealed}" title="${revealed ? 'Click to blur email' : 'Click to reveal email'}"><span class="email-blur-text">${esc(clean)}</span></button>`
+  return `<button type="button" class="email-blur${revealed ? ' is-revealed' : ''}" dir="ltr" data-email-toggle="${esc(clean)}" aria-pressed="${revealed}" title="${esc(revealed ? t('auth.email.blur') : t('auth.email.reveal'))}"><span class="email-blur-text" dir="ltr">${esc(clean)}</span></button>`
 }
 
 export function maskEmailsHtml(text) {
@@ -87,7 +90,7 @@ export function handleEmailBlurClick(e) {
     if ((el.dataset.emailToggle || '').trim().toLowerCase() === norm) {
       el.classList.toggle('is-revealed', revealed)
       el.setAttribute('aria-pressed', String(revealed))
-      el.setAttribute('title', revealed ? 'Click to blur email' : 'Click to reveal email')
+      el.setAttribute('title', revealed ? t('auth.email.blur') : t('auth.email.reveal'))
     }
   })
   return true
@@ -103,78 +106,55 @@ export function cleanAccountText(raw) {
 export function billingMeta(source) {
   switch (source) {
     case 'subscription':
-      return { label: 'Subscription', short: 'Plan', cls: 'sub', desc: 'Uses your existing subscription plan (no pay-as-you-go API charges)' }
+      return { label: t('auth.billing.subscription.label'), short: t('auth.billing.subscription.short'), cls: 'sub', desc: t('auth.billing.subscription.desc') }
     case 'free-or-included':
-      return { label: 'Account / Included', short: 'Included', cls: 'inc', desc: 'Uses your account balance or included tier' }
+      return { label: t('auth.billing.included.label'), short: t('auth.billing.included.short'), cls: 'inc', desc: t('auth.billing.included.desc') }
     case 'local':
-      return { label: 'Local', short: 'Local', cls: 'loc', desc: 'Runs locally with zero cloud billing' }
+      return { label: t('auth.billing.local.label'), short: t('auth.billing.local.short'), cls: 'loc', desc: t('auth.billing.local.desc') }
     case 'api-key':
-      return { label: 'API Billing', short: 'API Key', cls: 'api', desc: 'Pay-as-you-go or API key billing' }
+      return { label: t('auth.billing.apiKey.label'), short: t('auth.billing.apiKey.short'), cls: 'api', desc: t('auth.billing.apiKey.desc') }
     default:
-      return { label: 'External', short: 'External', cls: 'unk', desc: 'Billing managed by provider' }
+      return { label: t('auth.billing.external.label'), short: t('auth.billing.external.short'), cls: 'unk', desc: t('auth.billing.external.desc') }
   }
 }
 
 export function authMethodLabel(kind, methodId = '') {
-  if (methodId === 'cli-console') return 'Anthropic Console OAuth'
+  if (methodId === 'cli-console') return t('auth.method.cliConsole')
   switch (kind) {
-    case 'oauth-pkce': return 'OAuth 2.0 (PKCE)'
-    case 'manual-code': return 'OAuth Manual Code'
-    case 'device-code': return 'OAuth Device Flow'
-    case 'cli-oauth': return 'Browser Sign-In'
-    case 'cli-device-code': return 'Device Authorization'
-    case 'cli-manual-code': return 'Manual Auth Code'
-    case 'api-key': return 'API Key'
-    case 'none': return 'No Login Required'
-    default: return 'Connected'
+    case 'oauth-pkce': return t('auth.method.oauthPkce')
+    case 'manual-code': return t('auth.method.manualCode')
+    case 'device-code': return t('auth.method.deviceCode')
+    case 'cli-oauth': return t('auth.method.cliOauth')
+    case 'cli-device-code': return t('auth.method.cliDeviceCode')
+    case 'cli-manual-code': return t('auth.method.cliManualCode')
+    case 'api-key': return t('auth.method.apiKey')
+    case 'none': return t('auth.method.none')
+    default: return t('auth.status.connected')
   }
 }
 
-export function fmtCountdown(iso) {
-  if (!iso) return ''
+function formatExpiry(iso) {
+  if (!iso) return { expired: false, text: '' }
   const ms = Date.parse(iso) - Date.now()
-  if (!Number.isFinite(ms)) return ''
-  if (ms <= 0) return 'Expired'
-  const secs = Math.floor(ms / 1000)
-  const m = Math.floor(secs / 60)
-  const s = secs % 60
-  if (m >= 1440) {
-    const d = Math.floor(m / 1440)
-    const h = Math.floor((m % 1440) / 60)
-    return h > 0 ? `${d}d ${h}h` : `${d}d`
+  if (!Number.isFinite(ms)) return { expired: false, text: '' }
+  if (ms <= 0) return { expired: true, text: t('auth.status.expired') }
+  return {
+    expired: false,
+    text: t('auth.session.expiresIn', { time: fmtDuration(Math.max(1000, ms)) }),
   }
-  if (m >= 60) {
-    const h = Math.floor(m / 60)
-    return `${h}h ${m % 60}m`
-  }
-  return `${m}:${String(s).padStart(2, '0')}`
-}
-
-export function fmtQuotaReset(iso) {
-  if (!iso) return ''
-  const target = Date.parse(iso)
-  if (!Number.isFinite(target)) return ''
-  const diffSec = Math.max(0, Math.round((target - Date.now()) / 1000))
-  if (diffSec < 60) return 'Resets soon'
-  const mins = Math.floor(diffSec / 60)
-  const hrs = Math.floor(mins / 60)
-  const days = Math.floor(hrs / 24)
-  if (days >= 1) return `Resets in ${days}d ${hrs % 24}h`
-  if (hrs >= 1) return `Resets in ${hrs}h ${mins % 60}m`
-  return `Resets in ${mins}m`
 }
 
 export function accountStatusMeta(acct) {
-  if (!acct) return { label: 'Not connected', cls: 'warn' }
-  if (acct.status === 'expired') return { label: 'Expired', cls: 'danger' }
-  if (acct.status === 'pending') return { label: 'Signing in…', cls: 'info' }
-  if (acct.status === 'signed-out') return { label: 'Disconnected', cls: 'warn' }
+  if (!acct) return { label: t('auth.status.notConnected'), cls: 'warn' }
+  if (acct.status === 'expired') return { label: t('auth.status.expired'), cls: 'danger' }
+  if (acct.status === 'pending') return { label: t('auth.status.signingIn'), cls: 'info' }
+  if (acct.status === 'signed-out') return { label: t('auth.status.disconnected'), cls: 'warn' }
   if (acct.expiresAt) {
     const ms = Date.parse(acct.expiresAt) - Date.now()
-    if (Number.isFinite(ms) && ms <= 0) return { label: 'Expired', cls: 'danger' }
-    if (Number.isFinite(ms) && ms < 3600 * 1000 * 24) return { label: 'Expiring soon', cls: 'warn' }
+    if (Number.isFinite(ms) && ms <= 0) return { label: t('auth.status.expired'), cls: 'danger' }
+    if (Number.isFinite(ms) && ms < 3600 * 1000 * 24) return { label: t('auth.status.expiringSoon'), cls: 'warn' }
   }
-  return { label: 'Connected', cls: 'ok' }
+  return { label: t('auth.status.connected'), cls: 'ok' }
 }
 
 function catalogEntryFor(p) {
@@ -213,8 +193,10 @@ export function renderAccountCardHtml(p, { busyId = null } = {}) {
   const bill = billingMeta(active.billingSource || p.billingSource)
   const methodText = authMethodLabel(active.authKind, active.methodId)
   const busy = busyId === active.id || busyId === p.id
-  const resetStr = fmtQuotaReset(active.quotaResetAt)
-  const expStr = active.expiresAt ? fmtCountdown(active.expiresAt) : ''
+  const resetTs = active.quotaResetAt ? Date.parse(active.quotaResetAt) : NaN
+  const hasReset = Number.isFinite(resetTs)
+  const expTs = active.expiresAt ? Date.parse(active.expiresAt) : NaN
+  const hasExp = Number.isFinite(expTs)
   const modelsCount = (p.models || []).length
 
   const cleanEmail = (active.email || '').trim()
@@ -229,25 +211,31 @@ export function renderAccountCardHtml(p, { busyId = null } = {}) {
   if (cleanPlan) identParts.push(`<span class="acct-plan-label">${esc(cleanPlan)}</span>`)
   else if (hasSeparateName) identParts.push(`<span class="acct-plan-label">${maskEmailsHtml(cleanName)}</span>`)
   if (cleanEmail) identParts.push(emailBlurHtml(cleanEmail))
-  else if (active.username) identParts.push(`<span class="acct-handle">@${esc(active.username)}</span>`)
+  else if (active.username) identParts.push(`<span class="acct-handle" dir="ltr">@${esc(active.username)}</span>`)
   if (!identParts.length) identParts.push(`<span class="acct-plan-label">${esc(cleanName || p.name)}</span>`)
 
   const facts = [
-    { k: 'Auth', v: esc(methodText) },
-    { k: 'Billing', v: esc(cleanPlan || bill.label) },
-    { k: 'Models', v: modelsCount ? `${modelsCount} ready` : 'Verified on test' },
+    { k: t('auth.card.auth'), v: esc(methodText) },
+    { k: t('auth.card.billing'), v: esc(cleanPlan || bill.label) },
+    { k: t('auth.card.models'), v: modelsCount ? esc(tp('auth.card.modelsReady', modelsCount)) : esc(t('auth.card.verifiedOnTest')) },
   ]
   if (active.quotaSummary) {
-    facts.push({ k: 'Usage', v: esc(active.quotaSummary) })
+    facts.push({ k: t('auth.card.usage'), v: esc(active.quotaSummary) })
   } else if (p.quotaPercent != null) {
-    facts.push({ k: 'Quota', v: `${p.quotaPercent}% left` })
+    facts.push({ k: t('auth.card.quota'), v: esc(t('auth.card.quotaLeft', { percent: fmtPercent(Number(p.quotaPercent) / 100) })) })
   }
-  if (resetStr) {
-    facts.push({ k: 'Resets', v: esc(resetStr.replace(/^Resets\s+/i, '')) })
-  } else if (expStr) {
-    facts.push({ k: 'Session', v: expStr === 'Expired' ? 'Expired' : `Valid · ${esc(expStr)}` })
+  if (hasReset) {
+    facts.push({ k: t('auth.card.resets'), v: esc(fmtReset(active.quotaResetAt)) })
+  } else if (hasExp) {
+    const expRemainingMs = expTs - Date.now()
+    facts.push({
+      k: t('auth.card.session'),
+      v: expRemainingMs <= 0
+        ? esc(t('auth.status.expired'))
+        : esc(t('auth.card.sessionValid', { remaining: fmtDuration(Math.max(1000, expRemainingMs)) })),
+    })
   } else if (active.verifiedAt) {
-    facts.push({ k: 'Verified', v: esc(relTime(active.verifiedAt) || 'Just now') })
+    facts.push({ k: t('auth.card.verified'), v: esc(fmtRelTime(active.verifiedAt, { short: true }) || t('time.justNow')) })
   }
 
   const extraAccounts = accounts.filter((a) => a.id !== active.id)
@@ -274,26 +262,26 @@ export function renderAccountCardHtml(p, { busyId = null } = {}) {
 
       ${extraAccounts.length ? `
         <div class="acct-switch-list">
-          <div class="acct-switch-head">Saved accounts (${accounts.length})</div>
+          <div class="acct-switch-head">${esc(t('auth.card.savedAccounts', { count: fmtNumber(accounts.length) }))}</div>
           ${extraAccounts.map((other) => {
-            const label = cleanAccountText(other.displayName) || other.email || (other.username ? `@${other.username}` : 'Saved account')
+            const label = cleanAccountText(other.displayName) || other.email || (other.username ? `@${other.username}` : t('auth.card.savedAccountFallback'))
             const ob = billingMeta(other.billingSource)
             return `<div class="acct-switch-row" data-other-aid="${esc(other.id)}">
               <span class="acct-switch-label grow min-w-0">${maskEmailsHtml(label)} <span class="muted">· ${esc(authMethodLabel(other.authKind, other.methodId))}</span></span>
               <span class="billing-pill sm ${ob.cls}">${esc(ob.short)}</span>
-              <button type="button" class="btn xs btn-ghost" data-acct="activate" data-aid="${esc(other.id)}" ${busy ? 'disabled' : ''}>Use</button>
-              <button type="button" class="icon-btn xs" data-acct="disconnect" data-aid="${esc(other.id)}" title="Remove saved account" aria-label="Remove saved account" ${busy ? 'disabled' : ''}>${icon('x')}</button>
+              <button type="button" class="btn xs btn-ghost" data-acct="activate" data-aid="${esc(other.id)}" ${busy ? 'disabled' : ''}>${esc(t('auth.card.use'))}</button>
+              <button type="button" class="icon-btn xs" data-acct="disconnect" data-aid="${esc(other.id)}" title="${esc(t('auth.card.removeSaved'))}" aria-label="${esc(t('auth.card.removeSaved'))}" ${busy ? 'disabled' : ''}>${icon('x')}</button>
             </div>`
           }).join('')}
         </div>
       ` : ''}
 
       <div class="acct-actions">
-        <button type="button" class="btn xs" data-acct="test" data-aid="${esc(active.id)}" ${busy ? 'disabled' : ''}>${icon('refresh')}Test</button>
-        <button type="button" class="btn xs btn-ghost" data-acct="add-another" data-aid="${esc(active.id)}" ${busy ? 'disabled' : ''}>${icon('plus', 'ti-xs')}Add account</button>
-        <button type="button" class="btn xs btn-ghost" data-acct="reconnect" data-aid="${esc(active.id)}" ${busy ? 'disabled' : ''}>Reconnect</button>
+        <button type="button" class="btn xs" data-acct="test" data-aid="${esc(active.id)}" ${busy ? 'disabled' : ''}>${icon('refresh')}${esc(t('auth.card.test'))}</button>
+        <button type="button" class="btn xs btn-ghost" data-acct="add-another" data-aid="${esc(active.id)}" ${busy ? 'disabled' : ''}>${icon('plus', 'ti-xs')}${esc(t('settings.providers.catalog.addNewAccount'))}</button>
+        <button type="button" class="btn xs btn-ghost" data-acct="reconnect" data-aid="${esc(active.id)}" ${busy ? 'disabled' : ''}>${esc(t('auth.card.reconnect'))}</button>
         <span class="grow"></span>
-        <button type="button" class="btn xs btn-ghost acct-disconnect-btn" data-acct="disconnect" data-aid="${esc(active.id)}" ${busy ? 'disabled' : ''}>Disconnect</button>
+        <button type="button" class="btn xs btn-ghost acct-disconnect-btn" data-acct="disconnect" data-aid="${esc(active.id)}" ${busy ? 'disabled' : ''}>${esc(t('auth.card.disconnect'))}</button>
       </div>
     </div>`
 }
@@ -341,9 +329,9 @@ export function openAuthFlowModal(provider, opts = {}) {
   function syncCountdown() {
     const expEl = box.querySelector('[data-auth-countdown]')
     if (!expEl || !session?.expiresAt) return
-    const txt = fmtCountdown(session.expiresAt)
-    expEl.textContent = txt === 'Expired' ? 'Expired' : `Expires in ${txt}`
-    expEl.classList.toggle('is-expired', txt === 'Expired')
+    const { expired, text } = formatExpiry(session.expiresAt)
+    expEl.textContent = text
+    expEl.classList.toggle('is-expired', expired)
   }
 
   function startTimer() {
@@ -362,7 +350,7 @@ export function openAuthFlowModal(provider, opts = {}) {
     const p = currentProvider()
     if (!m) return
     if (!m.available) {
-      localError = m.unavailableReason || 'This authentication method is currently unavailable.'
+      localError = m.unavailableReason || t('auth.error.methodUnavailable')
       render()
       return
     }
@@ -372,7 +360,7 @@ export function openAuthFlowModal(provider, opts = {}) {
     if (m.redirectProviderId) {
       let target = providerById(m.redirectProviderId)
       if (!target) {
-        toast(`Companion provider '${m.redirectProviderId}' is not configured yet.`, 'warn')
+        toast(t('auth.toast.companionMissing', { id: bidi(m.redirectProviderId) }), 'warn')
         return
       }
       providerId = target.id
@@ -420,11 +408,16 @@ export function openAuthFlowModal(provider, opts = {}) {
         const res = await api.testProvider(p.id)
         busy = false
         if (res?.ok) {
-          toast(`${p.name} verified${res.models?.length ? ` · ${res.models.length} models` : ''}`, 'ok')
+          toast(
+            res.models?.length
+              ? tp('auth.toast.verifiedModels', res.models.length, { name: bidi(p.name) })
+              : t('auth.toast.verified', { name: bidi(p.name) }),
+            'ok',
+          )
           opts.onConnected?.(currentProvider())
           modal?.close()
         } else {
-          localError = res?.detail || 'Could not reach local endpoint.'
+          localError = res?.detail || t('auth.error.localUnreachable')
           render()
         }
       } catch (err) {
@@ -457,7 +450,7 @@ export function openAuthFlowModal(provider, opts = {}) {
       busy = false
       if (res?.stage === 'awaiting-code') manualFallbackOpen = true
       if (res?.stage === 'completed') {
-        toast(`Connected to ${p.name}`, 'ok')
+        toast(t('auth.toast.connected', { name: bidi(p.name) }), 'ok')
         opts.onConnected?.(currentProvider())
       }
       render()
@@ -466,8 +459,8 @@ export function openAuthFlowModal(provider, opts = {}) {
       }
     } catch (err) {
       busy = false
-      localError = err.message || 'Could not start authentication'
-      localHint = 'Check your internet connection and retry, or pick another authentication method.'
+      localError = err.message || t('auth.error.startFailed')
+      localHint = t('auth.hint.startFailed')
       render()
     }
   }
@@ -476,7 +469,7 @@ export function openAuthFlowModal(provider, opts = {}) {
     if (busy) return
     const key = draftApiKey.trim()
     if (!key) {
-      localError = 'Please enter your API key or access token.'
+      localError = t('auth.error.apiKeyRequired')
       render()
       box.querySelector('[data-auth-apikey]')?.focus()
       return
@@ -496,17 +489,17 @@ export function openAuthFlowModal(provider, opts = {}) {
       if (res?.stage === 'completed') {
         session = res
         step = 'session'
-        toast(`Verified and connected ${currentProvider().name}`, 'ok')
+        toast(t('auth.toast.verifiedConnected', { name: bidi(currentProvider().name) }), 'ok')
         opts.onConnected?.(currentProvider())
         render()
       } else {
-        localError = res?.error || 'Could not verify this key.'
-        localHint = res?.recoveryHint || 'Check the key and try again.'
+        localError = res?.error || t('auth.error.keyInvalid')
+        localHint = res?.recoveryHint || t('auth.hint.keyInvalid')
         render()
       }
     } catch (err) {
       busy = false
-      localError = err.message || 'Could not verify API key'
+      localError = err.message || t('auth.error.apiKeyVerifyFailed')
       render()
     }
   }
@@ -515,7 +508,7 @@ export function openAuthFlowModal(provider, opts = {}) {
     if (busy || !session?.sessionId) return
     const code = draftCode.trim()
     if (!code) {
-      localError = 'Paste the authorization code first.'
+      localError = t('auth.error.codeRequired')
       render()
       box.querySelector('[data-auth-code]')?.focus()
       return
@@ -529,14 +522,14 @@ export function openAuthFlowModal(provider, opts = {}) {
       session = res
       busy = false
       if (res?.stage === 'completed') {
-        toast(`Connected to ${currentProvider().name}`, 'ok')
+        toast(t('auth.toast.connected', { name: bidi(currentProvider().name) }), 'ok')
         opts.onConnected?.(currentProvider())
       }
       render()
     } catch (err) {
       busy = false
-      localError = err.message || 'Authorization code could not be verified'
-      localHint = 'Verify you copied the full code, or click Restart for a fresh authorization link.'
+      localError = err.message || t('auth.error.codeInvalid')
+      localHint = t('auth.hint.codeInvalid')
       render()
     }
   }
@@ -561,7 +554,7 @@ export function openAuthFlowModal(provider, opts = {}) {
     try {
       const text = await navigator.clipboard.readText()
       if (!text || !text.trim()) {
-        toast('Clipboard is empty', 'info')
+        toast(t('auth.toast.clipboardEmpty'), 'info')
         return
       }
       setter(text.trim())
@@ -571,7 +564,7 @@ export function openAuthFlowModal(provider, opts = {}) {
         inp.focus()
       }
     } catch {
-      toast('Clipboard access blocked — press Ctrl+V to paste', 'info')
+      toast(t('auth.toast.clipboardBlocked'), 'info')
       box.querySelector(selector)?.focus()
     }
   }
@@ -579,13 +572,13 @@ export function openAuthFlowModal(provider, opts = {}) {
   function renderChoose(p) {
     const methods = methodsFor(p)
     const heading = mode === 'switch'
-      ? `Switch ${p.name} account`
+      ? t('auth.choose.titleSwitch', { name: p.name })
       : mode === 'reconnect'
-        ? `Reconnect ${p.name}`
-        : `Connect ${p.name}`
+        ? t('auth.choose.titleReconnect', { name: p.name })
+        : t('auth.choose.titleConnect', { name: p.name })
     const sub = mode === 'switch'
-      ? 'Sign in with a different account or add another profile.'
-      : 'Choose how you want to authenticate. Star Code keeps subscription and API billing strictly separate.'
+      ? t('auth.choose.subSwitch')
+      : t('auth.choose.subConnect')
 
     return `
       <div class="modal-head auth-head">
@@ -596,7 +589,7 @@ export function openAuthFlowModal(provider, opts = {}) {
             <p class="auth-sub">${esc(sub)}</p>
           </div>
         </div>
-        <button type="button" class="close-orb" data-auth-close aria-label="Close">${icon('x')}</button>
+        <button type="button" class="close-orb" data-auth-close aria-label="${esc(t('common.close'))}">${icon('x')}</button>
       </div>
       <div class="auth-body">
         <div class="auth-methods" role="list">
@@ -607,7 +600,7 @@ export function openAuthFlowModal(provider, opts = {}) {
             return `<button type="button" class="auth-method-card${recCls}${disabledCls}" data-pick-method="${esc(m.id)}" ${busy ? 'disabled' : ''}>
               <div class="auth-method-top">
                 <span class="auth-method-title">${esc(m.label)}</span>
-                ${m.recommended && m.available ? `<span class="badge ok">Recommended</span>` : ''}
+                ${m.recommended && m.available ? `<span class="badge ok">${esc(t('auth.choose.recommended'))}</span>` : ''}
                 <span class="billing-pill sm ${bill.cls}">${esc(bill.short)}</span>
               </div>
               <div class="auth-method-desc">${esc(m.description)}</div>
@@ -626,8 +619,8 @@ export function openAuthFlowModal(provider, opts = {}) {
         ${localError ? `<div class="auth-alert bad" role="alert">${icon('alert-triangle', 'ti-sm')}<span>${esc(localError)}</span></div>` : ''}
       </div>
       <div class="auth-foot">
-        <span class="auth-vault-note">${icon('lock', 'ti-xs')}Credentials are stored in your OS credential vault</span>
-        <button type="button" class="btn sm btn-ghost" data-auth-close>Cancel</button>
+        <span class="auth-vault-note">${icon('lock', 'ti-xs')}${esc(t('auth.choose.vaultNote'))}</span>
+        <button type="button" class="btn sm btn-ghost" data-auth-close>${esc(t('common.cancel'))}</button>
       </div>`
   }
 
@@ -637,30 +630,30 @@ export function openAuthFlowModal(provider, opts = {}) {
     return `
       <div class="modal-head auth-head">
         <div class="auth-head-ident">
-          <button type="button" class="icon-btn sm" data-auth-back title="Back to methods" aria-label="Back">${icon('arrow-left')}</button>
+          <button type="button" class="icon-btn sm" data-auth-back title="${esc(t('auth.apiKey.backToMethods'))}" aria-label="${esc(t('common.back'))}">${icon('arrow-left')}</button>
           <span class="prov-tile">${providerLogoHtml(p, 'cpu', 'brand-logo-lg')}</span>
           <div class="min-w-0">
-            <h2 class="modal-title">${esc(selectedMethod?.label || `Connect ${p.name}`)}</h2>
-            <p class="auth-sub"><span class="billing-pill sm ${bill.cls}">${esc(bill.label)}</span> · Verified live before saving</p>
+            <h2 class="modal-title">${esc(selectedMethod?.label || t('auth.choose.titleConnect', { name: p.name }))}</h2>
+            <p class="auth-sub"><span class="billing-pill sm ${bill.cls}">${esc(bill.label)}</span> · ${esc(t('auth.apiKey.verifiedLive'))}</p>
           </div>
         </div>
-        <button type="button" class="close-orb" data-auth-close aria-label="Close">${icon('x')}</button>
+        <button type="button" class="close-orb" data-auth-close aria-label="${esc(t('common.close'))}">${icon('x')}</button>
       </div>
       <form class="auth-body" data-auth-apikey-form autocomplete="off">
         <div class="field">
           <div class="cat-label-row">
-            <label for="auth-apikey-inp">API key or access token</label>
-            ${cat?.keyUrl ? `<a class="cat-key-link" href="${esc(cat.keyUrl)}" target="_blank" rel="noopener noreferrer">Open key page ${icon('world', 'ti-xs')}</a>` : ''}
+            <label for="auth-apikey-inp">${esc(t('auth.apiKey.label'))}</label>
+            ${cat?.keyUrl ? `<a class="cat-key-link" href="${esc(cat.keyUrl)}" target="_blank" rel="noopener noreferrer">${esc(t('auth.apiKey.openKeyPage'))} ${icon('world', 'ti-xs')}</a>` : ''}
           </div>
           <div class="auth-input-row">
-            <input id="auth-apikey-inp" class="input mono grow" type="password" data-auth-apikey value="${esc(draftApiKey)}" placeholder="${esc(cat?.keyPlaceholder || 'sk-…')}" autocomplete="new-password" spellcheck="false" />
-            <button type="button" class="btn sm btn-ghost" data-paste-apikey title="Paste from clipboard">${icon('copy')}Paste</button>
+            <input id="auth-apikey-inp" class="input mono grow" dir="ltr" type="password" data-auth-apikey value="${esc(draftApiKey)}" placeholder="${esc(cat?.keyPlaceholder || 'sk-…')}" autocomplete="new-password" spellcheck="false" />
+            <button type="button" class="btn sm btn-ghost" data-paste-apikey title="${esc(t('auth.apiKey.pasteTitle'))}">${icon('copy')}${esc(t('auth.apiKey.paste'))}</button>
           </div>
         </div>
 
         <div class="field">
-          <label for="auth-label-inp">Account label <span class="muted">(optional)</span></label>
-          <input id="auth-label-inp" class="input" data-auth-label value="${esc(draftAccountLabel)}" placeholder="e.g. Personal, Work, Team" spellcheck="false" />
+          <label for="auth-label-inp">${esc(t('auth.apiKey.accountLabel'))} <span class="muted">${esc(t('common.optional'))}</span></label>
+          <input id="auth-label-inp" class="input" dir="auto" data-auth-label value="${esc(draftAccountLabel)}" placeholder="${esc(t('auth.apiKey.accountLabelPlaceholder'))}" spellcheck="false" />
         </div>
 
         ${localError ? `<div class="auth-alert bad" role="alert">
@@ -672,10 +665,10 @@ export function openAuthFlowModal(provider, opts = {}) {
         </div>` : ''}
 
         <div class="auth-actions-row">
-          <button type="button" class="btn sm btn-ghost" data-auth-back ${busy ? 'disabled' : ''}>Back</button>
+          <button type="button" class="btn sm btn-ghost" data-auth-back ${busy ? 'disabled' : ''}>${esc(t('common.back'))}</button>
           <span class="grow"></span>
           <button type="submit" class="btn sm btn-light" ${busy ? 'disabled' : ''}>
-            ${busy ? 'Verifying connection…' : 'Verify & Connect'}
+            ${esc(busy ? t('auth.apiKey.verifying') : t('auth.apiKey.verifyConnect'))}
           </button>
         </div>
       </form>`
@@ -685,26 +678,26 @@ export function openAuthFlowModal(provider, opts = {}) {
     return `
       <div class="modal-head auth-head">
         <div class="auth-head-ident">
-          <button type="button" class="icon-btn sm" data-auth-back title="Back" aria-label="Back">${icon('arrow-left')}</button>
+          <button type="button" class="icon-btn sm" data-auth-back title="${esc(t('common.back'))}" aria-label="${esc(t('common.back'))}">${icon('arrow-left')}</button>
           <span class="prov-tile">${providerLogoHtml(p, 'cpu', 'brand-logo-lg')}</span>
           <div class="min-w-0">
-            <h2 class="modal-title">GitHub OAuth Device Flow</h2>
-            <p class="auth-sub">Official RFC 8628 device authorization using your GitHub OAuth App.</p>
+            <h2 class="modal-title">${esc(t('auth.device.title'))}</h2>
+            <p class="auth-sub">${esc(t('auth.device.sub'))}</p>
           </div>
         </div>
-        <button type="button" class="close-orb" data-auth-close aria-label="Close">${icon('x')}</button>
+        <button type="button" class="close-orb" data-auth-close aria-label="${esc(t('common.close'))}">${icon('x')}</button>
       </div>
       <form class="auth-body" data-auth-device-form autocomplete="off">
-        <p class="auth-instructions">Enter your GitHub OAuth App Client ID (with <strong>Device Flow</strong> enabled in GitHub Developer Settings). Star Code will request a one-time device code and verify your GitHub profile automatically.</p>
+        <p class="auth-instructions">${t('auth.device.instructions')}</p>
         <div class="field">
-          <label for="auth-cid-inp">GitHub OAuth App Client ID</label>
-          <input id="auth-cid-inp" class="input mono" data-auth-clientid value="${esc(draftClientId)}" placeholder="Ov23li…" spellcheck="false" />
+          <label for="auth-cid-inp">${esc(t('auth.device.clientIdLabel'))}</label>
+          <input id="auth-cid-inp" class="input mono" dir="ltr" data-auth-clientid value="${esc(draftClientId)}" placeholder="Ov23li…" spellcheck="false" />
         </div>
         ${localError ? `<div class="auth-alert bad" role="alert">${icon('alert-triangle', 'ti-sm')}<span>${esc(localError)}</span></div>` : ''}
         <div class="auth-actions-row">
-          <button type="button" class="btn sm btn-ghost" data-auth-back ${busy ? 'disabled' : ''}>Back</button>
+          <button type="button" class="btn sm btn-ghost" data-auth-back ${busy ? 'disabled' : ''}>${esc(t('common.back'))}</button>
           <span class="grow"></span>
-          <button type="submit" class="btn sm btn-light" ${busy ? 'disabled' : ''}>${busy ? 'Requesting code…' : 'Get Device Code'}</button>
+          <button type="submit" class="btn sm btn-light" ${busy ? 'disabled' : ''}>${esc(busy ? t('auth.device.requesting') : t('auth.device.getCode'))}</button>
         </div>
       </form>`
   }
@@ -714,6 +707,7 @@ export function openAuthFlowModal(provider, opts = {}) {
     const stage = s?.stage || (busy ? 'starting' : 'error')
     const url = s?.verificationUri || s?.authUrl || ''
     const showCountdown = s?.expiresAt && isActiveStage(stage)
+    const expInfo = showCountdown ? formatExpiry(s.expiresAt) : { expired: false, text: '' }
     const errMsg = localError || s?.error || ''
     const hintMsg = localHint || s?.recoveryHint || ''
 
@@ -723,8 +717,8 @@ export function openAuthFlowModal(provider, opts = {}) {
       content = `
         <div class="auth-stage-center">
           <div class="auth-spinner" aria-hidden="true"></div>
-          <div class="auth-stage-title">${esc(s?.title || (busy ? 'Connecting…' : 'Verifying account…'))}</div>
-          <p class="auth-stage-sub">${esc(s?.instructions || 'Checking credentials and available models with the provider.')}</p>
+          <div class="auth-stage-title">${esc(s?.title || (busy ? t('auth.session.connecting') : t('auth.session.verifyingAccount')))}</div>
+          <p class="auth-stage-sub">${esc(s?.instructions || t('auth.session.checkingCredentials'))}</p>
         </div>`
     } else if (stage === 'completed') {
       const acct = s?.account
@@ -734,60 +728,60 @@ export function openAuthFlowModal(provider, opts = {}) {
       content = `
         <div class="auth-stage-center is-done">
           <div class="auth-done-orb">${icon('circle-check')}</div>
-          <div class="auth-stage-title">${esc(s?.title || `Connected to ${p.name}`)}</div>
-          <p class="auth-stage-sub">${esc(s?.instructions || 'Your account is verified and ready to use.')}</p>
+          <div class="auth-stage-title">${esc(s?.title || t('auth.toast.connected', { name: p.name }))}</div>
+          <p class="auth-stage-sub">${esc(s?.instructions || t('auth.session.readyToUse'))}</p>
           <div class="auth-verified-pill">
             <span>${maskEmailsHtml(cleanAccountText(who))}</span>
             ${acct?.planLabel && !String(who).toLowerCase().includes(acct.planLabel.toLowerCase()) ? `<span class="dot-sep"></span><span>${esc(acct.planLabel)}</span>` : ''}
             <span class="billing-pill sm ${bill.cls}">${esc(bill.label)}</span>
           </div>
-          ${count ? `<div class="auth-stage-meta">${count} model${count === 1 ? '' : 's'} ready in the model selector</div>` : ''}
+          ${count ? `<div class="auth-stage-meta">${esc(tp('auth.session.modelsReady', count))}</div>` : ''}
         </div>
         <div class="auth-actions-row">
           <span class="grow"></span>
-          <button type="button" class="btn sm btn-light" data-auth-close>Done</button>
+          <button type="button" class="btn sm btn-light" data-auth-close>${esc(t('common.done'))}</button>
         </div>`
     } else if (stage === 'awaiting-device') {
       content = `
         <p class="auth-instructions">${esc(s.instructions)}</p>
         <div class="auth-device-box">
-          <div class="auth-device-k">One-time verification code</div>
+          <div class="auth-device-k">${esc(t('auth.session.oneTimeCode'))}</div>
           <div class="auth-device-code-row">
-            <code class="auth-device-code">${esc(s.userCode || 'Waiting for code…')}</code>
-            ${s.userCode ? `<button type="button" class="btn sm btn-light" data-copy-code>${icon('copy')}Copy code</button>` : ''}
+            <code class="auth-device-code" dir="ltr">${esc(s.userCode || t('auth.session.waitingForCode'))}</code>
+            ${s.userCode ? `<button type="button" class="btn sm btn-light" data-copy-code>${icon('copy')}${esc(t('auth.session.copyCode'))}</button>` : ''}
           </div>
-          ${url ? `<div class="auth-device-url truncate" title="${esc(url)}">${esc(url)}</div>` : ''}
+          ${url ? `<div class="auth-device-url truncate" dir="ltr" title="${esc(url)}">${esc(url)}</div>` : ''}
         </div>
         <div class="auth-link-actions">
-          ${url ? `<a class="btn sm btn-light" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${icon('world')}Open Verification Page</a>` : ''}
-          ${url ? `<button type="button" class="btn sm btn-ghost" data-copy-url>${icon('copy')}Copy Authorization Link</button>` : ''}
+          ${url ? `<a class="btn sm btn-light" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${icon('world')}${esc(t('auth.session.openVerificationPage'))}</a>` : ''}
+          ${url ? `<button type="button" class="btn sm btn-ghost" data-copy-url>${icon('copy')}${esc(t('auth.session.copyAuthLink'))}</button>` : ''}
         </div>
         <div class="auth-live-row">
           <span class="auth-pulse-dot" aria-hidden="true"></span>
-          <span class="grow">Waiting for browser approval…</span>
-          ${showCountdown ? `<span class="auth-countdown num" data-auth-countdown>${esc(fmtCountdown(s.expiresAt))}</span>` : ''}
+          <span class="grow">${esc(t('auth.session.waitingBrowserApproval'))}</span>
+          ${showCountdown ? `<span class="auth-countdown num${expInfo.expired ? ' is-expired' : ''}" data-auth-countdown>${esc(expInfo.text)}</span>` : ''}
         </div>
         <div class="auth-actions-row">
-          <button type="button" class="btn sm btn-ghost" data-auth-restart ${busy ? 'disabled' : ''}>${icon('refresh')}Restart</button>
+          <button type="button" class="btn sm btn-ghost" data-auth-restart ${busy ? 'disabled' : ''}>${icon('refresh')}${esc(t('auth.session.restart'))}</button>
           <span class="grow"></span>
-          <button type="button" class="btn sm btn-ghost" data-auth-cancel>Cancel</button>
+          <button type="button" class="btn sm btn-ghost" data-auth-cancel>${esc(t('common.cancel'))}</button>
         </div>`
     } else if (stage === 'awaiting-code' || (stage === 'awaiting-browser' && manualFallbackOpen)) {
       content = `
         <p class="auth-instructions">${esc(s.instructions)}</p>
         <div class="auth-link-actions">
-          ${url ? `<a class="btn sm btn-light" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${icon('world')}Open Authentication Page</a>` : `<button type="button" class="btn sm btn-light" disabled>Preparing authorization link…</button>`}
-          ${url ? `<button type="button" class="btn sm btn-ghost" data-copy-url>${icon('copy')}Copy Authorization Link</button>` : ''}
+          ${url ? `<a class="btn sm btn-light" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${icon('world')}${esc(t('auth.session.openAuthPage'))}</a>` : `<button type="button" class="btn sm btn-light" disabled>${esc(t('auth.session.preparingLink'))}</button>`}
+          ${url ? `<button type="button" class="btn sm btn-ghost" data-copy-url>${icon('copy')}${esc(t('auth.session.copyAuthLink'))}</button>` : ''}
         </div>
         <form class="auth-code-form" data-auth-code-form autocomplete="off">
           <div class="field">
             <div class="cat-label-row">
-              <label for="auth-code-inp">Authorization code</label>
-              ${showCountdown ? `<span class="auth-countdown num" data-auth-countdown>Expires in ${esc(fmtCountdown(s.expiresAt))}</span>` : ''}
+              <label for="auth-code-inp">${esc(t('auth.session.codeLabel'))}</label>
+              ${showCountdown ? `<span class="auth-countdown num${expInfo.expired ? ' is-expired' : ''}" data-auth-countdown>${esc(expInfo.text)}</span>` : ''}
             </div>
             <div class="auth-input-row">
-              <input id="auth-code-inp" class="input mono grow" data-auth-code value="${esc(draftCode)}" placeholder="Paste authorization code or callback URL…" autocomplete="off" spellcheck="false" />
-              <button type="button" class="btn sm btn-ghost" data-paste-code title="Paste from clipboard">${icon('copy')}Paste</button>
+              <input id="auth-code-inp" class="input mono grow" dir="ltr" data-auth-code value="${esc(draftCode)}" placeholder="${esc(t('auth.session.codePlaceholder'))}" autocomplete="off" spellcheck="false" />
+              <button type="button" class="btn sm btn-ghost" data-paste-code title="${esc(t('auth.apiKey.pasteTitle'))}">${icon('copy')}${esc(t('auth.apiKey.paste'))}</button>
             </div>
           </div>
           ${errMsg ? `<div class="auth-alert bad" role="alert">
@@ -795,10 +789,10 @@ export function openAuthFlowModal(provider, opts = {}) {
             <div class="grow"><div>${esc(errMsg)}</div>${hintMsg ? `<div class="auth-alert-hint">${esc(hintMsg)}</div>` : ''}</div>
           </div>` : ''}
           <div class="auth-actions-row">
-            <button type="button" class="btn sm btn-ghost" data-auth-restart ${busy ? 'disabled' : ''}>${icon('refresh')}Restart</button>
-            <button type="button" class="btn sm btn-ghost" data-auth-cancel ${busy ? 'disabled' : ''}>Cancel</button>
+            <button type="button" class="btn sm btn-ghost" data-auth-restart ${busy ? 'disabled' : ''}>${icon('refresh')}${esc(t('auth.session.restart'))}</button>
+            <button type="button" class="btn sm btn-ghost" data-auth-cancel ${busy ? 'disabled' : ''}>${esc(t('common.cancel'))}</button>
             <span class="grow"></span>
-            <button type="submit" class="btn sm btn-light" ${busy ? 'disabled' : ''}>${busy ? 'Verifying…' : 'Complete Authentication'}</button>
+            <button type="submit" class="btn sm btn-light" ${busy ? 'disabled' : ''}>${esc(busy ? t('auth.session.verifyingShort') : t('auth.session.complete'))}</button>
           </div>
         </form>`
     } else if (stage === 'awaiting-browser') {
@@ -809,63 +803,63 @@ export function openAuthFlowModal(provider, opts = {}) {
           <p class="auth-stage-sub">${esc(s.instructions)}</p>
         </div>
         <div class="auth-link-actions">
-          ${url ? `<a class="btn sm btn-light" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${icon('world')}Open Authentication Page</a>` : ''}
-          ${url ? `<button type="button" class="btn sm btn-ghost" data-copy-url>${icon('copy')}Copy Authorization Link</button>` : ''}
-          <button type="button" class="btn sm btn-ghost" data-auth-recheck ${busy ? 'disabled' : ''}>${icon('refresh')}Check status</button>
+          ${url ? `<a class="btn sm btn-light" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${icon('world')}${esc(t('auth.session.openAuthPage'))}</a>` : ''}
+          ${url ? `<button type="button" class="btn sm btn-ghost" data-copy-url>${icon('copy')}${esc(t('auth.session.copyAuthLink'))}</button>` : ''}
+          <button type="button" class="btn sm btn-ghost" data-auth-recheck ${busy ? 'disabled' : ''}>${icon('refresh')}${esc(t('auth.session.checkStatus'))}</button>
         </div>
         <div class="auth-live-row">
           <span class="auth-pulse-dot" aria-hidden="true"></span>
-          <span class="grow">Listening for automatic authorization completion…</span>
-          ${showCountdown ? `<span class="auth-countdown num" data-auth-countdown>Expires in ${esc(fmtCountdown(s.expiresAt))}</span>` : ''}
+          <span class="grow">${esc(t('auth.session.listening'))}</span>
+          ${showCountdown ? `<span class="auth-countdown num${expInfo.expired ? ' is-expired' : ''}" data-auth-countdown>${esc(expInfo.text)}</span>` : ''}
         </div>
         ${s.acceptsManualCode ? `
           <div class="auth-fallback-bar">
-            <button type="button" class="btn xs btn-ghost" data-open-manual-fallback>Browser redirect didn't work? Enter authorization code manually</button>
+            <button type="button" class="btn xs btn-ghost" data-open-manual-fallback>${esc(t('auth.session.manualFallback'))}</button>
           </div>
         ` : ''}
         ${errMsg ? `<div class="auth-alert bad" role="alert">${icon('alert-triangle', 'ti-sm')}<span>${esc(errMsg)}</span></div>` : ''}
         <div class="auth-actions-row">
-          <button type="button" class="btn sm btn-ghost" data-auth-restart>Restart</button>
+          <button type="button" class="btn sm btn-ghost" data-auth-restart>${esc(t('auth.session.restart'))}</button>
           <span class="grow"></span>
-          <button type="button" class="btn sm btn-ghost" data-auth-cancel>Cancel</button>
+          <button type="button" class="btn sm btn-ghost" data-auth-cancel>${esc(t('common.cancel'))}</button>
         </div>`
     } else {
       // Expired | Denied | Cancelled | Error
       const label = stage === 'expired'
-        ? 'Authorization expired'
+        ? t('auth.session.expired')
         : stage === 'denied'
-          ? 'Authorization declined'
+          ? t('auth.session.declined')
           : stage === 'cancelled'
-            ? 'Authorization cancelled'
-            : 'Authentication failed'
+            ? t('auth.session.cancelled')
+            : t('auth.session.failed')
       content = `
         <div class="auth-alert bad" role="alert">
           ${icon('alert-triangle', 'ti-sm')}
           <div class="grow">
             <div class="auth-alert-title">${esc(label)}</div>
-            <div>${esc(errMsg || 'Sign-in could not be completed.')}</div>
+            <div>${esc(errMsg || t('auth.session.signInFailed'))}</div>
             ${hintMsg ? `<div class="auth-alert-hint">${esc(hintMsg)}</div>` : ''}
           </div>
         </div>
         <div class="auth-actions-row">
-          <button type="button" class="btn sm btn-ghost" data-auth-back>Choose another method</button>
+          <button type="button" class="btn sm btn-ghost" data-auth-back>${esc(t('auth.session.chooseAnother'))}</button>
           <span class="grow"></span>
-          <button type="button" class="btn sm btn-ghost" data-auth-close>Close</button>
-          <button type="button" class="btn sm btn-light" data-auth-restart>${icon('refresh')}Try again</button>
+          <button type="button" class="btn sm btn-ghost" data-auth-close>${esc(t('common.close'))}</button>
+          <button type="button" class="btn sm btn-light" data-auth-restart>${icon('refresh')}${esc(t('common.retry'))}</button>
         </div>`
     }
 
     return `
       <div class="modal-head auth-head">
         <div class="auth-head-ident">
-          ${stage !== 'completed' ? `<button type="button" class="icon-btn sm" data-auth-back title="Choose another method" aria-label="Back">${icon('arrow-left')}</button>` : ''}
+          ${stage !== 'completed' ? `<button type="button" class="icon-btn sm" data-auth-back title="${esc(t('auth.session.chooseAnother'))}" aria-label="${esc(t('common.back'))}">${icon('arrow-left')}</button>` : ''}
           <span class="prov-tile">${providerLogoHtml(p, 'cpu', 'brand-logo-lg')}</span>
           <div class="min-w-0">
             <h2 class="modal-title">${esc(p.name)}</h2>
             <p class="auth-sub">${esc(authMethodLabel(s?.kind || selectedMethod?.kind, s?.methodId || selectedMethod?.id))}</p>
           </div>
         </div>
-        <button type="button" class="close-orb" data-auth-close aria-label="Close">${icon('x')}</button>
+        <button type="button" class="close-orb" data-auth-close aria-label="${esc(t('common.close'))}">${icon('x')}</button>
       </div>
       <div class="auth-body">${content}</div>`
   }
@@ -895,7 +889,7 @@ export function openAuthFlowModal(provider, opts = {}) {
     else if (e.target.matches('[data-auth-code-form]')) submitManualCode()
     else if (e.target.matches('[data-auth-device-form]')) {
       const cid = draftClientId.trim()
-      if (!cid) { localError = 'Enter your GitHub OAuth App Client ID first.'; render(); return }
+      if (!cid) { localError = t('auth.device.clientIdRequired'); render(); return }
       startServerFlow('device-code', { clientId: cid })
     }
   })
@@ -928,11 +922,11 @@ export function openAuthFlowModal(provider, opts = {}) {
     }
     if (e.target.closest('[data-copy-url]')) {
       const u = session?.verificationUri || session?.authUrl
-      if (u && await copyText(u)) toast('Authorization link copied', 'ok')
+      if (u && await copyText(u)) toast(t('auth.toast.linkCopied'), 'ok')
       return
     }
     if (e.target.closest('[data-copy-code]')) {
-      if (session?.userCode && await copyText(session.userCode)) toast('Device code copied', 'ok')
+      if (session?.userCode && await copyText(session.userCode)) toast(t('auth.toast.codeCopied'), 'ok')
       return
     }
     if (e.target.closest('[data-paste-code]')) {
@@ -947,11 +941,11 @@ export function openAuthFlowModal(provider, opts = {}) {
       try {
         const res = await api.refreshProviderAuth(providerId)
         if (res?.state === 'signed-in') {
-          toast(`Connected to ${currentProvider().name}`, 'ok')
+          toast(t('auth.toast.connected', { name: bidi(currentProvider().name) }), 'ok')
           opts.onConnected?.(currentProvider())
           modal?.close()
         } else {
-          toast('Still waiting for sign-in to complete in your browser', 'info')
+          toast(t('auth.toast.stillWaiting'), 'info')
         }
       } catch (err) {
         toast(err.message, 'error')
@@ -973,7 +967,7 @@ export function openAuthFlowModal(provider, opts = {}) {
     localError = ''
     localHint = ''
     if (ev.stage === 'completed') {
-      toast(`Connected to ${currentProvider().name}`, 'ok')
+      toast(t('auth.toast.connected', { name: bidi(currentProvider().name) }), 'ok')
       opts.onConnected?.(currentProvider())
     }
     render()
@@ -981,6 +975,11 @@ export function openAuthFlowModal(provider, opts = {}) {
 
   const offProvs = on('providers', () => {
     if (step === 'session' && session?.stage === 'completed') render()
+  })
+
+  const offLocale = on('locale', () => {
+    modal?.setLabel(t('auth.choose.titleConnect', { name: currentProvider().name }))
+    render()
   })
 
   // If there's already an active session for this provider, resume viewing it immediately!
@@ -996,11 +995,12 @@ export function openAuthFlowModal(provider, opts = {}) {
   }
 
   modal = openModal(box, {
-    label: `Connect ${provider.name}`,
+    label: t('auth.choose.titleConnect', { name: provider.name }),
     onClose: () => {
       stopTimer()
       offFlow()
       offProvs()
+      offLocale()
     },
   })
 

@@ -6,6 +6,7 @@ import { state, on, setUI, contextProject, contextCwd, isWorkspaceTrusted } from
 import { openExplorer, fileManagerName, addScript, runTerminal, setWorkspaceTrusted } from '../core/actions.js'
 import { api } from '../core/api.js'
 import { icon, esc, toast } from '../core/util.js'
+import { t, fmtReset, fmtDuration, fmtPercent, fmtNumber, bidi } from '../core/i18n.js'
 import { providerLogoHtml, resolveModelLogo, resolveProviderLogo } from '../lib/modelLogos.js'
 import { openUsageModal } from './modals/usageModal.js'
 
@@ -44,7 +45,7 @@ function groupLogosHtml(groupName, providerLike) {
 }
 
 function shortGroupLabel(name) {
-  return String(name || 'Quota')
+  return String(name || t('infoCard.quota.fallbackGroup'))
     .replace(/\s+models$/i, '')
     .replace(/\s+and\s+/i, ' & ')
     .trim()
@@ -52,9 +53,9 @@ function shortGroupLabel(name) {
 
 function shortWindowLabel(win) {
   const s = String(win || '').trim()
-  if (/five\s*hour|5\s*-?\s*hour/i.test(s)) return '5h'
-  if (/weekly|7\s*-?\s*day/i.test(s)) return 'Weekly'
-  if (/daily|24\s*-?\s*hour/i.test(s)) return 'Daily'
+  if (/five\s*hour|5\s*-?\s*hour/i.test(s)) return t('infoCard.quota.window5h')
+  if (/weekly|7\s*-?\s*day/i.test(s)) return t('infoCard.quota.windowWeekly')
+  if (/daily|24\s*-?\s*hour/i.test(s)) return t('infoCard.quota.windowDaily')
   return s.replace(/\s+Remaining$/i, '').replace(/\s+limit$/i, '')
 }
 
@@ -62,14 +63,10 @@ function shortReset(iso) {
   if (!iso) return { short: '', full: '' }
   const target = Date.parse(iso)
   if (!Number.isFinite(target)) return { short: '', full: '' }
-  const diffSec = Math.max(0, Math.round((target - Date.now()) / 1000))
-  if (diffSec < 60) return { short: '<1m', full: 'Resets soon' }
-  const mins = Math.floor(diffSec / 60)
-  const hrs = Math.floor(mins / 60)
-  const days = Math.floor(hrs / 24)
-  if (days >= 1) return { short: `${days}d ${hrs % 24}h`, full: `Resets in ${days}d ${hrs % 24}h` }
-  if (hrs >= 1) return { short: `${hrs}h ${mins % 60}m`, full: `Resets in ${hrs}h ${mins % 60}m` }
-  return { short: `${mins}m`, full: `Resets in ${mins}m` }
+  const ms = target - Date.now()
+  if (ms <= 0) return { short: '', full: fmtReset(iso) }
+  if (ms < 60_000) return { short: t('infoCard.quota.resetSoonShort'), full: t('infoCard.quota.resetSoon') }
+  return { short: fmtDuration(ms), full: fmtReset(iso) }
 }
 
 function quotaTone(pct) {
@@ -111,7 +108,7 @@ export function mountInfoCard(root) {
       const cwd = contextCwd()
       if (cwd) await setWorkspaceTrusted(cwd, !isWorkspaceTrusted(cwd))
     } else if (act === 'add-script') {
-      if (!contextProject()) { toast('Open a project thread to add scripts'); return }
+      if (!contextProject()) { toast(t('infoCard.scripts.needProject')); return }
       addingScript = !addingScript
       render()
       root.querySelector('[data-script-form] input')?.focus()
@@ -136,9 +133,9 @@ export function mountInfoCard(root) {
       await addScript(p.id, name, command)
       addingScript = false
       render()
-      toast(`Added script “${name}”`, 'ok')
+      toast(t('infoCard.scripts.added', { name: bidi(name) }), 'ok')
     } catch (err) {
-      toast(`Could not add script: ${err.message}`, 'error')
+      toast(t('infoCard.scripts.addFailed', { error: bidi(err.message) }), 'error')
       form.querySelector('[type="submit"]').disabled = false
     }
   })
@@ -157,11 +154,11 @@ export function mountInfoCard(root) {
         }
         return `<div class="ic-q-card">
           <div class="ic-q-prov">
-            <button type="button" class="ic-q-prov-btn" data-act="open-usage" title="Open full Usage & Quotas">
+            <button type="button" class="ic-q-prov-btn" data-act="open-usage" title="${esc(t('infoCard.quota.openUsageFull'))}">
               ${providerLogoHtml(providerLike, 'cpu', 'brand-logo-sm')}
               <span class="ic-q-prov-name truncate">${esc(q.providerName)}</span>
             </button>
-            <button type="button" class="icon-btn xs ic-q-ref${quotaLoading ? ' spinning' : ''}" data-act="refresh-quotas" title="Refresh live quotas" aria-label="Refresh live quotas">${icon('refresh')}</button>
+            <button type="button" class="icon-btn xs ic-q-ref${quotaLoading ? ' spinning' : ''}" data-act="refresh-quotas" title="${esc(t('infoCard.quota.refresh'))}" aria-label="${esc(t('infoCard.quota.refresh'))}">${icon('refresh')}</button>
           </div>
           ${q.error
             ? `<div class="ic-empty">${esc(q.error)}</div>`
@@ -173,14 +170,17 @@ export function mountInfoCard(root) {
                 </div>
                 ${rows.map((r) => {
                   const pct = Math.max(0, Math.min(100, Number(r.remainingPercent) || 0))
+                  const pctStr = fmtPercent(pct / 100)
                   const rst = shortReset(r.resetAt)
                   const win = shortWindowLabel(r.window)
-                  const tip = `${groupName} · ${r.window}: ${pct}% left${rst.full ? ` (${rst.full})` : ''}`
+                  const tip = rst.full
+                    ? t('infoCard.quota.rowTooltipWithReset', { group: bidi(groupName), window: win, percent: pctStr, reset: rst.full })
+                    : t('infoCard.quota.rowTooltip', { group: bidi(groupName), window: win, percent: pctStr })
                   return `<div class="ic-q-row" title="${esc(tip)}">
                     <div class="ic-q-row-top">
                       <span class="ic-q-win">${esc(win)}</span>
                       ${rst.short ? `<span class="ic-q-rst num">${esc(rst.short)}</span>` : ''}
-                      <span class="ic-q-pct num">${pct}%</span>
+                      <span class="ic-q-pct num">${esc(pctStr)}</span>
                     </div>
                     <div class="ic-q-track"><i class="${quotaTone(pct)}" style="width:${pct}%"></i></div>
                   </div>`
@@ -195,16 +195,17 @@ export function mountInfoCard(root) {
     if (withQuota.length) {
       return withQuota.map((p) => {
         const pct = Math.max(0, Math.min(100, Number(p.quotaPercent) || 0))
+        const pctStr = fmtPercent(pct / 100)
         return `<div class="ic-q-card">
           <div class="ic-q-prov">
-            <button type="button" class="ic-q-prov-btn" data-act="open-usage" title="Open Usage & Quotas">
+            <button type="button" class="ic-q-prov-btn" data-act="open-usage" title="${esc(t('infoCard.quota.openUsage'))}">
               ${providerLogoHtml(p, 'cpu', 'brand-logo-sm')}
               <span class="ic-q-prov-name truncate">${esc(p.name)}</span>
             </button>
-            <button type="button" class="icon-btn xs ic-q-ref${quotaLoading ? ' spinning' : ''}" data-act="refresh-quotas" title="Refresh live quotas">${icon('refresh')}</button>
+            <button type="button" class="icon-btn xs ic-q-ref${quotaLoading ? ' spinning' : ''}" data-act="refresh-quotas" title="${esc(t('infoCard.quota.refresh'))}" aria-label="${esc(t('infoCard.quota.refresh'))}">${icon('refresh')}</button>
           </div>
           <div class="ic-q-row">
-            <div class="ic-q-row-top"><span class="ic-q-win">Remaining</span><span class="ic-q-pct num">${pct}%</span></div>
+            <div class="ic-q-row-top"><span class="ic-q-win">${esc(t('infoCard.quota.remaining'))}</span><span class="ic-q-pct num">${esc(pctStr)}</span></div>
             <div class="ic-q-track"><i class="${quotaTone(pct)}" style="width:${pct}%"></i></div>
           </div>
         </div>`
@@ -212,8 +213,8 @@ export function mountInfoCard(root) {
     }
 
     return `<div class="ic-q-empty-row">
-      <span class="ic-empty">${quotaLoading ? 'Checking live quotas…' : 'No live plan quotas.'}</span>
-      <button type="button" class="icon-btn xs ic-q-ref${quotaLoading ? ' spinning' : ''}" data-act="refresh-quotas" title="Check live quotas">${icon('refresh')}</button>
+      <span class="ic-empty">${esc(quotaLoading ? t('infoCard.quota.checking') : t('infoCard.quota.empty'))}</span>
+      <button type="button" class="icon-btn xs ic-q-ref${quotaLoading ? ' spinning' : ''}" data-act="refresh-quotas" title="${esc(t('infoCard.quota.check'))}" aria-label="${esc(t('infoCard.quota.check'))}">${icon('refresh')}</button>
     </div>`
   }
 
@@ -222,18 +223,18 @@ export function mountInfoCard(root) {
     return `<div class="meter-row${host ? ' host' : ''}">
       <span class="lbl" title="${esc(label)}">${esc(label)}</span>
       <span class="meter"><i style="--v:${v.toFixed(4)}"></i></span>
-      <span class="val">${esc(value)}</span>
+      <span class="val"${host ? ' dir="ltr"' : ''}>${esc(value)}</span>
     </div>`
   }
 
   function hostRows() {
     const h = state.host
-    if (!h) return `<p class="ic-empty">Waiting for host telemetry…</p>`
-    const gb = (n) => (n >= 100 ? Math.round(n) : n.toFixed(n >= 10 ? 1 : 2)).toString()
+    if (!h) return `<p class="ic-empty">${esc(t('infoCard.host.waiting'))}</p>`
+    const gb = (n) => fmtNumber(n, { maximumFractionDigits: n >= 100 ? 0 : n >= 10 ? 1 : 2 })
     return [
-      meterRow('CPU', h.cpuPercent / 100, `${Math.round(h.cpuPercent)}%`, true),
-      meterRow('Memory', h.memoryTotalGb ? h.memoryUsedGb / h.memoryTotalGb : 0, `${gb(h.memoryUsedGb)} / ${gb(h.memoryTotalGb)} GB`, true),
-      meterRow('Disk', h.diskTotalGb ? h.diskUsedGb / h.diskTotalGb : 0, `${gb(h.diskUsedGb)} / ${gb(h.diskTotalGb)} GB`, true),
+      meterRow(t('infoCard.host.cpu'), h.cpuPercent / 100, fmtPercent(Math.round(h.cpuPercent) / 100), true),
+      meterRow(t('infoCard.host.memory'), h.memoryTotalGb ? h.memoryUsedGb / h.memoryTotalGb : 0, t('infoCard.host.usedOfTotal', { used: gb(h.memoryUsedGb), total: gb(h.memoryTotalGb) }), true),
+      meterRow(t('infoCard.host.disk'), h.diskTotalGb ? h.diskUsedGb / h.diskTotalGb : 0, t('infoCard.host.usedOfTotal', { used: gb(h.diskUsedGb), total: gb(h.diskTotalGb) }), true),
     ].join('')
   }
 
@@ -243,17 +244,17 @@ export function mountInfoCard(root) {
     if (p && p.scripts.length) {
       html += p.scripts.map((s) => `
         <div class="script-row">
-          <span class="grow"><span class="truncate" style="display:block">${esc(s.name)}</span><span class="cmd">${esc(s.command)}</span></span>
-          <button type="button" class="icon-btn xs" data-act="run-script" data-id="${esc(s.id)}" title="Run ${esc(s.name)}" aria-label="Run script">${icon('player-play')}</button>
+          <span class="grow"><span class="truncate" style="display:block" dir="auto">${esc(s.name)}</span><span class="cmd" dir="ltr">${esc(s.command)}</span></span>
+          <button type="button" class="icon-btn xs" data-act="run-script" data-id="${esc(s.id)}" title="${esc(t('infoCard.scripts.runTitle', { name: bidi(s.name) }))}" aria-label="${esc(t('infoCard.scripts.runAria'))}">${icon('player-play')}</button>
         </div>`).join('')
     }
     if (addingScript && p) {
       html += `<form class="ic-form" data-script-form autocomplete="off">
-        <input class="input" name="name" placeholder="Name (e.g. Dev server)" spellcheck="false" />
-        <input class="input mono" name="command" placeholder="npm run dev" spellcheck="false" />
+        <input class="input" name="name" dir="auto" placeholder="${esc(t('infoCard.scripts.namePlaceholder'))}" spellcheck="false" />
+        <input class="input mono" name="command" dir="ltr" placeholder="npm run dev" spellcheck="false" />
         <div class="row">
-          <button type="button" class="btn sm btn-ghost" data-act="cancel-script">Cancel</button>
-          <button type="submit" class="btn sm btn-light">Add script</button>
+          <button type="button" class="btn sm btn-ghost" data-act="cancel-script">${esc(t('common.cancel'))}</button>
+          <button type="submit" class="btn sm btn-light">${esc(t('infoCard.scripts.addButton'))}</button>
         </div>
       </form>`
     }
@@ -293,10 +294,10 @@ export function mountInfoCard(root) {
     const trusted = cwd ? isWorkspaceTrusted(cwd) : false
     const showHost = state.settings ? state.settings.showHostTelemetry !== false : true
     root.innerHTML = `<div class="ic">
-      <div class="ic-row host" title="${esc(state.host?.os || '')}">${icon('device-desktop')}<span class="grow truncate">${esc(state.host?.hostname || 'Local host')}</span></div>
-      <button type="button" class="ic-row" data-act="explorer" title="${esc(cwd || 'Open the workspace folder')}">${icon('folder-open')}<span class="grow truncate">Open in ${esc(fileManagerName())}</span></button>
-      ${cwd ? `<button type="button" class="ic-row" data-act="toggle-trust" title="${trusted ? 'Project rules & skills are trusted for this folder (click to revoke)' : 'Click to trust project rules (AGENTS.md / CLAUDE.md / skills)'}">${icon(trusted ? 'circle-check' : 'shield-lock')}<span class="grow truncate">${trusted ? 'Workspace trusted' : 'Trust workspace rules'}</span><span class="badge ${trusted ? 'ok' : ''}">${trusted ? 'On' : 'Off'}</span></button>` : ''}
-      <button type="button" class="ic-row quiet" data-act="add-script" ${p ? '' : 'title="Open a project thread to add scripts"'}>${icon('plus')}<span class="grow truncate">Add project script</span></button>
+      <div class="ic-row host" title="${esc(state.host?.os || '')}">${icon('device-desktop')}<span class="grow truncate" dir="auto">${esc(state.host?.hostname || t('infoCard.host.localHost'))}</span></div>
+      <button type="button" class="ic-row" data-act="explorer" title="${esc(cwd || t('infoCard.explorerTitle'))}">${icon('folder-open')}<span class="grow truncate">${esc(t('common.openInFileManager', { app: fileManagerName() }))}</span></button>
+      ${cwd ? `<button type="button" class="ic-row" data-act="toggle-trust" title="${esc(trusted ? t('infoCard.trust.trustedTitle') : t('infoCard.trust.untrustedTitle'))}">${icon(trusted ? 'circle-check' : 'shield-lock')}<span class="grow truncate">${esc(trusted ? t('infoCard.trust.trusted') : t('infoCard.trust.trustRules'))}</span><span class="badge ${trusted ? 'ok' : ''}">${esc(trusted ? t('common.on') : t('common.off'))}</span></button>` : ''}
+      <button type="button" class="ic-row quiet" data-act="add-script" ${p ? '' : `title="${esc(t('infoCard.scripts.needProject'))}"`}>${icon('plus')}<span class="grow truncate">${esc(t('infoCard.scripts.addRow'))}</span></button>
       ${scriptsBlock()}
       <div class="ic-sep"></div>
       <div class="ic-section ic-quotas" data-quotas>${quotaRowsHtml()}</div>
@@ -345,6 +346,7 @@ export function mountInfoCard(root) {
   on('trust', render)
   on('route', () => { addingScript = false; render() })
   on('active', render)
+  on('locale', render)
 
   // Close when clicking outside on small screens.
   document.addEventListener('pointerdown', (e) => {

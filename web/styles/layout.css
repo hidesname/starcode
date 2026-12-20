@@ -78,8 +78,8 @@ html.is-desktop.sb-glass .sidebar .sb-section-head:hover {
 .sb-bg-layer {
   position: absolute;
   top: 0;
-  left: 0;
-  right: -36px;
+  inset-inline-start: 0;
+  inset-inline-end: -36px;
   height: 156px;
   pointer-events: none;
   z-index: 0;
@@ -94,6 +94,14 @@ html.is-desktop.sb-glass .sidebar .sb-section-head:hover {
     linear-gradient(to right, #000 0%, #000 calc(100% - 48px), transparent 100%);
   mask-composite: intersect;
 }
+[dir="rtl"] .sb-bg-layer {
+  -webkit-mask-image:
+    linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 76%) 46%, transparent 100%),
+    linear-gradient(to left, #000 0%, #000 calc(100% - 48px), transparent 100%);
+  mask-image:
+    linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 76%) 46%, transparent 100%),
+    linear-gradient(to left, #000 0%, #000 calc(100% - 48px), transparent 100%);
+}
 html[data-bg-placement="sidebar-full"] .sb-bg-layer {
   height: 100%;
   -webkit-mask-image:
@@ -105,8 +113,16 @@ html[data-bg-placement="sidebar-full"] .sb-bg-layer {
     linear-gradient(to right, #000 0%, #000 calc(100% - 48px), transparent 100%);
   mask-composite: intersect;
 }
+html[dir="rtl"][data-bg-placement="sidebar-full"] .sb-bg-layer {
+  -webkit-mask-image:
+    linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 55%) 55%, rgb(0 0 0 / 28%) 100%),
+    linear-gradient(to left, #000 0%, #000 calc(100% - 48px), transparent 100%);
+  mask-image:
+    linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 55%) 55%, rgb(0 0 0 / 28%) 100%),
+    linear-gradient(to left, #000 0%, #000 calc(100% - 48px), transparent 100%);
+}
 html[data-bg-placement="workspace"] .sb-bg-layer {
-  right: auto;
+  inset-inline-end: auto;
   width: 100vw;
   height: 100%;
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 60%) 55%, rgb(0 0 0 / 26%) 100%);
@@ -185,13 +201,13 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 32px;
-  padding: 0 10px;
+  min-height: 32px;
+  padding: 4px 10px;
   border-radius: 10px;
   background: transparent;
   color: var(--text-secondary);
   font-size: 13.5px;
-  text-align: left;
+  text-align: start;
   transition: background var(--t-hover) var(--ease), color var(--t-hover) var(--ease), transform var(--t-press) var(--ease);
 }
 
@@ -287,7 +303,7 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
 
 .sb-utility .conn-note {
   position: absolute;
-  right: 0;
+  inset-inline-end: 0;
 }
 .sb-utility .conn-note:empty { display: none; }
 
@@ -297,7 +313,8 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
   min-width: 0;
   min-height: 0;
   height: calc(100% - var(--shell-inset) * 2);
-  margin: var(--shell-inset) var(--shell-inset) var(--shell-inset) 0;
+  margin-block: var(--shell-inset);
+  margin-inline: 0 var(--shell-inset);
   display: flex;
   flex-direction: column;
   position: relative;
@@ -310,7 +327,7 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
 }
 
 .app.sb-collapsed .main {
-  margin-left: var(--shell-inset);
+  margin-inline-start: var(--shell-inset);
 }
 
 .topbar {
@@ -321,7 +338,8 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 8px 0 18px;
+  padding-block: 0;
+  padding-inline: 18px 8px;
 }
 
 .stage {
@@ -400,8 +418,7 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
 /* Floating composer dock over a #040404 fade scrim */
 .composer-dock {
   position: absolute;
-  left: 0;
-  right: 0;
+  inset-inline: 0;
   bottom: 0;
   z-index: 10;
   display: flex;
@@ -451,7 +468,7 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
 .drawer-right {
   position: absolute;
   top: 0;
-  right: 0;
+  inset-inline-end: 0;
   bottom: 0;
   width: min(480px, 100%);
   z-index: 30;
@@ -464,11 +481,11 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
   z-index: 25;
 }
 
-/* Info card floats top-right of the stage */
+/* Info card floats top-end of the stage */
 .info-card {
   position: absolute;
   top: 6px;
-  right: 12px;
+  inset-inline-end: 12px;
   bottom: 8px;
   z-index: 26;
   pointer-events: none;
@@ -505,7 +522,8 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
   }
   .sidebar {
     position: fixed;
-    inset: 0 auto 0 0;
+    inset-block: 0;
+    inset-inline: 0 auto;
     z-index: 50;
     width: min(300px, 86vw);
     background: var(--surface-recessed);
@@ -514,10 +532,14 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
     transition: transform 260ms var(--ease);
     box-shadow: inset -1px 0 0 #ffffff0b, 0 0 0 100vmax rgb(0 0 0 / 0%);
   }
+  [dir="rtl"] .sidebar {
+    transform: translateX(102%);
+    box-shadow: inset 1px 0 0 #ffffff0b, 0 0 0 100vmax rgb(0 0 0 / 0%);
+  }
   .sb-bg-layer,
   html[data-bg-placement="sidebar-full"] .sb-bg-layer,
   html[data-bg-placement="workspace"] .sb-bg-layer {
-    right: 0;
+    inset-inline-end: 0;
     width: auto;
   }
   html.is-desktop.sb-glass .sidebar {
@@ -529,12 +551,16 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
     transform: none;
     box-shadow: inset -1px 0 0 #ffffff0b, 0 0 0 100vmax rgb(0 0 0 / 55%);
   }
+  [dir="rtl"] .app.sb-open .sidebar {
+    transform: none;
+    box-shadow: inset 1px 0 0 #ffffff0b, 0 0 0 100vmax rgb(0 0 0 / 55%);
+  }
   .app.sb-collapsed .sidebar { display: flex; }
-  .topbar { padding: 0 10px 0 10px; }
+  .topbar { padding-block: 0; padding-inline: 10px; }
   .chat-scroll { padding: 14px 14px 0; }
   .composer-dock { padding: 0 10px calc(10px + env(safe-area-inset-bottom)); }
   .hero-title { font-size: 25px; }
-  .info-card { right: 10px; left: 10px; }
+  .info-card { inset-inline: 10px; }
   .drawer-bottom { height: 46dvh; }
   input, textarea { font-size: 16px !important; }
 }

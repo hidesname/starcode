@@ -3,7 +3,10 @@
 
 import { api, socket } from './core/api.js'
 import {
-  state, on, setUI, applySnapshot, applyServerEvent, setConnection, threadById, activeSummary, isRunning,
+  BOOT_HINT_KEY, initI18n, setLocale, onLocaleChange, applyStaticI18n, t, has, bidi,
+} from './core/i18n.js'
+import {
+  state, on, emit, setUI, applySnapshot, applyServerEvent, setConnection, threadById, activeSummary, isRunning,
 } from './core/store.js'
 import { navigate, goBack, goForward, onThreadGone } from './core/actions.js'
 import { toast, closePopover, hasPopover } from './core/util.js'
@@ -46,6 +49,22 @@ function writeHash(route) {
   if (location.hash !== hash) history.replaceState(null, '', hash)
 }
 
+function readBootHint() {
+  try {
+    const raw = localStorage.getItem(BOOT_HINT_KEY)
+    if (!raw) return 'auto'
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed.pref === 'string' ? parsed.pref : 'auto'
+  } catch {
+    return 'auto'
+  }
+}
+
+function syncLocaleFromSettings() {
+  if (!state.settings) return
+  void setLocale(state.settings.locale || 'auto')
+}
+
 function applySettingsPreferences() {
   const s = state.settings
   const doc = document.documentElement
@@ -56,32 +75,35 @@ function applySettingsPreferences() {
   doc.style.setProperty('--chat-font-size', `${chatPx}px`)
   applyAppearance(s)
   syncEmailBlurGlobal()
+  syncLocaleFromSettings()
 }
 
 function notifyThreadEvent(threadId, kind, fallbackMsg) {
   const s = state.settings
-  const t = threadById(threadId)
-  const title = t?.title || 'Thread'
+  const th = threadById(threadId)
+  const rawTitle = th?.title || t('app.notify.untitledThread')
+  const safeTitle = bidi(rawTitle)
   const isCurrent = state.route.type === 'thread' && state.activeThreadId === threadId
   const hidden = document.hidden
 
   if (s?.inAppNotifications !== false && (!isCurrent || hidden)) {
     const msg = kind === 'error'
-      ? `“${title}” encountered an error`
+      ? t('app.notify.runError', { title: safeTitle })
       : kind === 'approval'
-        ? `Approval needed in “${title}”`
-        : `“${title}” finished`
+        ? t('app.notify.approvalNeeded', { title: safeTitle })
+        : t('app.notify.runFinished', { title: safeTitle })
     toast(msg || fallbackMsg, kind === 'error' ? 'error' : kind === 'approval' ? 'info' : 'ok', 4200)
   }
 
   if (s?.desktopNotifications && hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    const appName = t('app.title')
     const heading = kind === 'error'
-      ? 'Star Code — Run failed'
+      ? t('app.desktopNotify.runFailed', { app: appName })
       : kind === 'approval'
-        ? 'Star Code — Approval needed'
-        : 'Star Code — Run finished'
+        ? t('app.desktopNotify.approvalNeeded', { app: appName })
+        : t('app.desktopNotify.runFinished', { app: appName })
     try {
-      const n = new Notification(heading, { body: title, tag: `sc-${kind}-${threadId}` })
+      const n = new Notification(heading, { body: safeTitle, tag: `sc-${kind}-${threadId}` })
       n.onclick = () => {
         try { window.focus() } catch { /* ignore */ }
         if (threadById(threadId)) navigate({ type: 'thread', id: threadId })
@@ -92,13 +114,23 @@ function notifyThreadEvent(threadId, kind, fallbackMsg) {
 }
 
 function syncDocumentTitle() {
+  const appTitle = t('app.title')
   if (state.route.type === 'hub') {
-    const meta = HUB_META[state.route.hub]
-    document.title = meta ? `${meta.label} — Star Code` : 'Star Code'
+    const hubId = state.route.hub
+    const meta = HUB_META[hubId]
+    if (meta) {
+      const key = meta.labelKey || `hub.${hubId}.title`
+      const page = has(key) ? t(key) : meta.label
+      document.title = t('app.docTitle.withPage', { page, app: appTitle })
+    } else {
+      document.title = appTitle
+    }
     return
   }
   const s = state.route.type === 'thread' ? activeSummary() : null
-  document.title = s && s.title ? `${s.title} — Star Code` : 'Star Code'
+  document.title = s && s.title
+    ? t('app.docTitle.withPage', { page: bidi(s.title), app: appTitle })
+    : appTitle
 }
 
 function hotSwapStyles() {
@@ -240,22 +272,27 @@ function bindKeys({ sidebar }) {
 
   document.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey
-    if (hasModal() && e.key !== 'Escape' && !(state.ui.palette && mod && e.key.toLowerCase() === 'k')) return
+    const keyLower = typeof e.key === 'string' ? e.key.toLowerCase() : ''
+    const isK = keyLower === 'k' || e.code === 'KeyK'
+    const isF = keyLower === 'f' || e.code === 'KeyF'
+    const isO = keyLower === 'o' || e.code === 'KeyO'
 
-    if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+    if (hasModal() && e.key !== 'Escape' && !(state.ui.palette && mod && isK)) return
+
+    if (mod && !e.shiftKey && !e.altKey && isK) {
       e.preventDefault()
       closePopover()
       setUI({ palette: !state.ui.palette })
       return
     }
 
-    if (mod && e.shiftKey && e.key.toLowerCase() === 'f') {
+    if (mod && e.shiftKey && isF) {
       e.preventDefault()
       sidebar.focusSearch()
       return
     }
 
-    if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'o') {
+    if (mod && e.shiftKey && !e.altKey && isO) {
       e.preventDefault()
       closePopover()
       openOwnerPortal()
@@ -295,7 +332,7 @@ function bindSocket() {
     setConnection(s)
     if (s === 'offline' && state.booted && !offlineToastShown) {
       offlineToastShown = true
-      toast('Lost connection to the Star Code daemon — reconnecting…', 'error', 5000)
+      toast(t('app.socket.lost'), 'error', 5000)
     }
   })
 
@@ -312,22 +349,23 @@ function bindSocket() {
     }
     applyServerEvent(ev)
     if (ev.type === 'run_finished') {
-      notifyThreadEvent(ev.thread_id, 'done', 'Run finished')
+      notifyThreadEvent(ev.thread_id, 'done', t('app.notify.fallback.runFinished'))
       if (
         state.settings?.autoOpenDiffOnFinish &&
         ev.thread_id === state.activeThreadId &&
         !state.ui.diffDrawer
       ) {
-        const t = threadById(ev.thread_id)
-        if (t && (t.projectId || t.worktreePath)) setUI({ diffDrawer: true })
+        const th = threadById(ev.thread_id)
+        if (th && (th.projectId || th.worktreePath)) setUI({ diffDrawer: true })
       }
     } else if (ev.type === 'run_error') {
-      notifyThreadEvent(ev.thread_id, 'error', 'Run failed')
+      notifyThreadEvent(ev.thread_id, 'error', t('app.notify.fallback.runFailed'))
     } else if (ev.type === 'approval_updated' && ev.approval?.state === 'pending') {
-      notifyThreadEvent(ev.approval.threadId, 'approval', 'Approval needed')
+      notifyThreadEvent(ev.approval.threadId, 'approval', t('app.notify.fallback.approvalNeeded'))
     } else if (ev.type === 'update_available' && ev.update?.updateAvailable) {
-      const ver = ev.update.latestVersion || ev.update.latestTag || 'new build'
-      toast(`Star Code update available (${ver}) — open Settings → Maintenance`, 'info', 6000)
+      const rawVer = ev.update.latestVersion || ev.update.latestTag
+      const ver = rawVer ? bidi(rawVer) : t('app.update.newBuild')
+      toast(t('app.update.available', { version: ver }), 'info', 6000)
     }
     if (pendingReload && (ev.type === 'run_finished' || ev.type === 'run_error')) {
       pendingReload = false
@@ -336,7 +374,7 @@ function bindSocket() {
     if (ev.type === 'hello') {
       helloCount++
       if (helloCount > 1 || offlineToastShown) {
-        if (offlineToastShown) toast('Reconnected', 'ok', 2000)
+        if (offlineToastShown) toast(t('app.socket.reconnected'), 'ok', 2000)
         offlineToastShown = false
         // Resync the open thread after a reconnect.
         if (state.route.type === 'thread' && state.activeThreadId) {
@@ -353,8 +391,18 @@ function bindSocket() {
 }
 
 async function boot() {
+  await initI18n(readBootHint())
+
   const refs = mount()
   bindKeys(refs)
+
+  onLocaleChange((code) => {
+    closePopover()
+    closeContextMenu()
+    applyStaticI18n(document)
+    syncDocumentTitle()
+    emit('locale', code)
+  })
 
   on('settings', applySettingsPreferences)
   on('route', (r) => { writeHash(r); syncDocumentTitle() })
@@ -369,10 +417,11 @@ async function boot() {
   } catch (err) {
     if (!state.booted) {
       setConnection('offline')
-      toast('Star Code daemon is not reachable yet - retrying in the background', 'error', 5200)
+      toast(t('app.boot.unreachable'), 'error', 5200)
     }
   }
 
+  syncLocaleFromSettings()
   applySettingsPreferences()
   const initial = parseHash()
   if (initial && initial.type === 'thread' && (!state.booted || threadById(initial.id))) {

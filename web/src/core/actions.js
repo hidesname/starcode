@@ -7,6 +7,7 @@ import {
   composerSelection, composerPermission, contextCwd, pruneHistory, saveJSON,
 } from './store.js'
 import { toast, basename } from './util.js'
+import { t, bidi } from './i18n.js'
 import { confirmDeleteThreadModal } from '../components/modals/confirmModal.js'
 
 let loadSeq = 0
@@ -34,7 +35,7 @@ export async function navigate(route, { push = true } = {}) {
     } catch (err) {
       if (seq !== loadSeq) return
       state.detailLoading = false
-      toast(err.status === 404 ? 'That thread no longer exists' : `Could not open thread: ${err.message}`, 'error')
+      toast(err.status === 404 ? t('actions.thread.gone') : t('actions.thread.openFailed', { error: bidi(err.message) }), 'error')
       if (err.status === 404) {
         pruneHistory(route.id)
         navigate({ type: 'new', projectId: null }, { push: false })
@@ -114,7 +115,7 @@ export async function send(text, onCreated, opts = {}) {
   const modelSelection = composerSelection()
   const permissionMode = composerPermission()
   if (!modelSelection) {
-    toast('Add or enable a provider first', 'error')
+    toast(t('actions.send.noProvider'), 'error')
     setUI({ settings: true, settingsTab: 'providers' })
     return false
   }
@@ -123,7 +124,7 @@ export async function send(text, onCreated, opts = {}) {
   try {
     let threadId = state.route.type === 'thread' ? state.activeThreadId : null
     if (!threadId) {
-      const titleSource = body || (attachments.length ? 'Image attachment' : 'New thread')
+      const titleSource = body || (attachments.length ? t('actions.send.titleImage') : t('actions.send.titleNew'))
       const title = titleSource.replace(/\s+/g, ' ').slice(0, 64).replace(/[\uD800-\uDBFF]$/, '')
       const detail = await api.createThread({
         projectId: state.route.projectId || null,
@@ -152,11 +153,11 @@ export async function send(text, onCreated, opts = {}) {
       queueIfRunning,
     })
     if (resp?.queued) {
-      toast('Follow-up queued — will run after this turn finishes', 'ok')
+      toast(t('actions.send.queued'), 'ok')
     }
     return true
   } catch (err) {
-    toast(`Send failed: ${err.message}`, 'error')
+    toast(t('actions.send.failed', { error: bidi(err.message) }), 'error')
     return false
   } finally {
     state.sending = false
@@ -170,11 +171,15 @@ export async function rewindThread(threadId, checkpointId, mode = 'both') {
     if (detail && state.activeThreadId === threadId) {
       setDetail(detail)
     }
-    const label = mode === 'code-only' ? 'Code restored' : mode === 'conversation-only' ? 'Conversation rewound' : 'Code & conversation rewound'
+    const label = mode === 'code-only'
+      ? t('actions.rewind.codeOnly')
+      : mode === 'conversation-only'
+        ? t('actions.rewind.conversationOnly')
+        : t('actions.rewind.both')
     toast(label, 'ok')
     return detail
   } catch (err) {
-    toast(`Rewind failed: ${err.message}`, 'error')
+    toast(t('actions.rewind.failed', { error: bidi(err.message) }), 'error')
     return null
   }
 }
@@ -189,11 +194,11 @@ export async function forkThread(threadId, messageId) {
       pushHistory(state.route)
       setDetail(detail)
       emit('route', state.route)
-      toast('Forked thread from message', 'ok')
+      toast(t('actions.fork.done'), 'ok')
     }
     return detail
   } catch (err) {
-    toast(`Fork failed: ${err.message}`, 'error')
+    toast(t('actions.fork.failed', { error: bidi(err.message) }), 'error')
     return null
   }
 }
@@ -208,11 +213,11 @@ export async function handoffThread(threadId, goal = null) {
       pushHistory(state.route)
       setDetail(detail)
       emit('route', state.route)
-      toast('Created fresh handoff thread', 'ok')
+      toast(t('actions.handoff.done'), 'ok')
     }
     return detail
   } catch (err) {
-    toast(`Handoff failed: ${err.message}`, 'error')
+    toast(t('actions.handoff.failed', { error: bidi(err.message) }), 'error')
     return null
   }
 }
@@ -221,17 +226,17 @@ export async function cancelQueuedMessage(threadId, queueId) {
   try {
     await api.cancelQueued(threadId, queueId)
   } catch (err) {
-    toast(`Could not remove queued message: ${err.message}`, 'error')
+    toast(t('actions.queue.removeFailed', { error: bidi(err.message) }), 'error')
   }
 }
 
 export async function setWorkspaceTrusted(path, trusted) {
   try {
     const res = await api.setWorkspaceTrust(path, trusted)
-    toast(trusted ? 'Workspace trusted — project rules enabled' : 'Workspace trust revoked', 'ok')
+    toast(trusted ? t('actions.trust.granted') : t('actions.trust.revoked'), 'ok')
     return res
   } catch (err) {
-    toast(`Could not update trust: ${err.message}`, 'error')
+    toast(t('actions.trust.failed', { error: bidi(err.message) }), 'error')
     return null
   }
 }
@@ -251,7 +256,7 @@ export async function stop() {
   try {
     await api.stopThread(id)
   } catch (err) {
-    toast(`Could not stop: ${err.message}`, 'error')
+    toast(t('actions.stop.failed', { error: bidi(err.message) }), 'error')
   }
 }
 
@@ -266,7 +271,7 @@ export async function setSelection(selection) {
     } catch (err) {
       s.modelSelection = prev
       emit('active:summary', s)
-      toast(`Could not switch model: ${err.message}`, 'error')
+      toast(t('actions.model.switchFailed', { error: bidi(err.message) }), 'error')
     }
   } else {
     state.draft.selection = selection
@@ -285,7 +290,7 @@ export async function setPermission(mode) {
     } catch (err) {
       s.permissionMode = prev
       emit('active:summary', s)
-      toast(`Could not change permissions: ${err.message}`, 'error')
+      toast(t('actions.permission.changeFailed', { error: bidi(err.message) }), 'error')
     }
   } else {
     state.draft.permissionMode = mode
@@ -294,13 +299,13 @@ export async function setPermission(mode) {
 }
 
 export async function renameThread(id, title) {
-  const t = threadById(id)
+  const th = threadById(id)
   const clean = title.trim()
-  if (!t || !clean || clean === t.title) return
+  if (!th || !clean || clean === th.title) return
   try {
     await api.patchThread(id, { title: clean })
   } catch (err) {
-    toast(`Rename failed: ${err.message}`, 'error')
+    toast(t('actions.thread.renameFailed', { error: bidi(err.message) }), 'error')
   }
 }
 
@@ -309,8 +314,8 @@ export async function deleteThread(id) {
     ? state.settings.confirmDeleteThread !== false
     : state.ui.confirmDeleteThread !== false
   if (shouldConfirm) {
-    const t = threadById(id)
-    const { confirmed, neverAsk } = await confirmDeleteThreadModal(t)
+    const th = threadById(id)
+    const { confirmed, neverAsk } = await confirmDeleteThreadModal(th)
     if (!confirmed) return
     if (neverAsk) {
       setConfirmDeleteThread(false)
@@ -321,12 +326,12 @@ export async function deleteThread(id) {
     await api.deleteThread(id)
     onThreadGone(id)
   } catch (err) {
-    toast(`Delete failed: ${err.message}`, 'error')
+    toast(t('actions.thread.deleteFailed', { error: bidi(err.message) }), 'error')
   }
 }
 
 export function onThreadGone(id) {
-  state.threads = state.threads.filter((t) => t.id !== id)
+  state.threads = state.threads.filter((th) => th.id !== id)
   emit('threads')
   pruneHistory(id)
   if (state.activeThreadId === id) navigate({ type: 'new', projectId: state.route.projectId || null }, { push: false })
@@ -336,7 +341,7 @@ export async function settleThread(id) {
   try {
     await api.settleThread(id)
   } catch (err) {
-    toast(`Could not settle: ${err.message}`, 'error')
+    toast(t('actions.thread.settleFailed', { error: bidi(err.message) }), 'error')
   }
 }
 
@@ -344,7 +349,7 @@ export async function reopenThread(id) {
   try {
     await api.patchThread(id, { status: 'idle' })
   } catch (err) {
-    toast(`Could not reopen: ${err.message}`, 'error')
+    toast(t('actions.thread.reopenFailed', { error: bidi(err.message) }), 'error')
   }
 }
 
@@ -358,14 +363,14 @@ export async function decide(approvalId, approved) {
       emit('approval', a)
     }
   } catch (err) {
-    toast(`Approval failed: ${err.message}`, 'error')
+    toast(t('actions.approval.failed', { error: bidi(err.message) }), 'error')
   }
 }
 
 export async function addProject(name, path, icon = null) {
   const p = path.trim()
   const n = name.trim() || basename(p)
-  if (!p) throw new Error('Path is required')
+  if (!p) throw new Error(t('actions.project.pathRequired'))
   const project = await api.createProject(n, p, icon)
   if (project && !state.projects.some((x) => x.id === project.id)) {
     state.projects.push(project)
@@ -385,7 +390,7 @@ export async function updateProject(id, body) {
 }
 
 export function fileManagerName() {
-  return state.host?.fileManager || 'File Explorer'
+  return state.host?.fileManager || t('actions.fileManager.default')
 }
 
 export async function deleteProject(id) {
@@ -394,7 +399,7 @@ export async function deleteProject(id) {
     state.projects = state.projects.filter((p) => p.id !== id)
     emit('projects')
   } catch (err) {
-    toast(`Could not remove project: ${err.message}`, 'error')
+    toast(t('actions.project.removeFailed', { error: bidi(err.message) }), 'error')
   }
 }
 
@@ -419,7 +424,7 @@ export async function openExplorer(path = contextCwd()) {
   try {
     await api.openExplorer(path)
   } catch (err) {
-    toast(`Could not open explorer: ${err.message}`, 'error')
+    toast(t('actions.explorer.openFailed', { error: bidi(err.message) }), 'error')
   }
 }
 
@@ -447,7 +452,7 @@ export function saveSettings(patch) {
         state.settings = prev
         emit('settings')
       }
-      toast(`Could not save settings: ${err.message}`, 'error')
+      toast(t('actions.settings.saveFailed', { error: bidi(err.message) }), 'error')
     }
   })
   settingsChain = task.catch(() => {})

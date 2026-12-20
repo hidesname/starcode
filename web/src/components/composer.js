@@ -8,7 +8,10 @@ import {
 } from '../core/store.js'
 import { send, stop, setSelection, setPermission, openSettings, navigate, cancelQueuedMessage } from '../core/actions.js'
 import { api, socket } from '../core/api.js'
-import { icon, esc, el, fmtNum, fmtTps, clamp, frame, openPopover, closePopover, hasPopover, repositionPopover, toast } from '../core/util.js'
+import { icon, esc, el, clamp, frame, openPopover, closePopover, hasPopover, repositionPopover, toast } from '../core/util.js'
+import {
+  t, tp, has, fmtPercent, fmtNumber, fmtCurrency, fmtCompact, fmtBytes, fmtTps, getResolvedLocale, bidi,
+} from '../core/i18n.js'
 import { modelLogoHtml, providerLogoHtml } from '../lib/modelLogos.js'
 import {
   openAuthFlowModal, billingMeta, authMethodLabel,
@@ -16,16 +19,16 @@ import {
 } from './modals/authFlowModal.js'
 
 const SLASH_COMMANDS = [
-  { cmd: '/handoff', desc: 'Carry thread context cleanly into a fresh thread' },
-  { cmd: '/subagent', desc: 'Delegate a focused task to a subagent' },
-  { cmd: '/plan', desc: 'Outline an approach before editing (Plan Mode)' },
-  { cmd: '/review', desc: 'Review the current changes' },
-  { cmd: '/explain', desc: 'Explain how something works' },
-  { cmd: '/test', desc: 'Write or run tests' },
-  { cmd: '/fix', desc: 'Find and fix a bug' },
-  { cmd: '/refactor', desc: 'Restructure without changing behaviour' },
-  { cmd: '/commit', desc: 'Draft a commit message' },
-  { cmd: '/init', desc: 'Summarize this repo into AGENTS.md' },
+  { cmd: '/handoff', descKey: 'composer.slash.handoff' },
+  { cmd: '/subagent', descKey: 'composer.slash.subagent' },
+  { cmd: '/plan', descKey: 'composer.slash.plan' },
+  { cmd: '/review', descKey: 'composer.slash.review' },
+  { cmd: '/explain', descKey: 'composer.slash.explain' },
+  { cmd: '/test', descKey: 'composer.slash.test' },
+  { cmd: '/fix', descKey: 'composer.slash.fix' },
+  { cmd: '/refactor', descKey: 'composer.slash.refactor' },
+  { cmd: '/commit', descKey: 'composer.slash.commit' },
+  { cmd: '/init', descKey: 'composer.slash.init' },
 ]
 
 const MAX_ATTACH_IMAGES = 4
@@ -37,22 +40,40 @@ const PERMISSION_ICON = {
   'full-access': 'lock-open',
 }
 
-const PERMISSION_SHORT = {
-  supervised: 'Supervised',
-  'auto-accept-edits': 'Auto-accept',
-  'full-access': 'Full access',
+const PERMISSION_SHORT_KEYS = {
+  supervised: 'composer.permission.short.supervised',
+  'auto-accept-edits': 'composer.permission.short.autoAcceptEdits',
+  'full-access': 'composer.permission.short.fullAccess',
 }
 
-const PERMISSION_DESC = {
-  supervised: 'Ask before edits & commands',
-  'auto-accept-edits': 'Auto-edit files, ask for shell',
-  'full-access': 'Run edits & commands freely',
+const PERMISSION_DESC_KEYS = {
+  supervised: 'composer.permission.desc.supervised',
+  'auto-accept-edits': 'composer.permission.desc.autoAcceptEdits',
+  'full-access': 'composer.permission.desc.fullAccess',
+}
+
+const EFFORT_DESC_KEYS = {
+  low: 'composer.effort.desc.low',
+  medium: 'composer.effort.desc.medium',
+  high: 'composer.effort.desc.high',
+  extra: 'composer.effort.desc.extra',
+  max: 'composer.effort.desc.max',
+}
+
+function effortDisplay(lvl) {
+  const key = `composer.effort.level.${String(lvl || '').toLowerCase()}`
+  return has(key) ? t(key) : String(lvl || '')
+}
+
+function effortDesc(lvl) {
+  const key = EFFORT_DESC_KEYS[String(lvl || '').toLowerCase()]
+  return key ? t(key) : ''
 }
 
 const drafts = new Map()
 const routeKey = () => (state.route.type === 'thread' ? `t:${state.route.id}` : `n:${state.route.projectId || ''}`)
 
-const SEND_GLYPH = `<svg class="send-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14L21 3"/><path d="M21 3l-6.5 18a.55 .55 0 0 1 -1 0l-3.5 -7l-7 -3.5a.55 .55 0 0 1 0 -1l18 -6.5"/></svg>`
+const SEND_GLYPH = `<svg class="send-glyph icon-flip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14L21 3"/><path d="M21 3l-6.5 18a.55 .55 0 0 1 -1 0l-3.5 -7l-7 -3.5a.55 .55 0 0 1 0 -1l18 -6.5"/></svg>`
 const STOP_GLYPH = `<svg class="stop-glyph" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3.25" y="3.25" width="9.5" height="9.5" rx="2.4" fill="currentColor"/></svg>`
 const CTX_RING_R = 7.2
 const CTX_CIRC = +(2 * Math.PI * CTX_RING_R).toFixed(3)
@@ -75,19 +96,10 @@ function estimateMsgTokens(m) {
 }
 
 function fmtPct(p) {
-  if (!Number.isFinite(p) || p <= 0) return '0%'
-  if (p < 0.1) return '<0.1%'
-  if (p < 10) return `${p.toFixed(1)}%`
-  return `${Math.round(p)}%`
-}
-
-function fmtExact(n) {
-  return Math.max(0, Math.round(n || 0)).toLocaleString()
-}
-
-function fmtCost(usd) {
-  if (!usd || usd <= 0) return ''
-  return usd >= 0.01 ? `$${usd.toFixed(2)}` : `$${usd.toFixed(4)}`
+  if (!Number.isFinite(p) || p <= 0) return fmtPercent(0)
+  if (p < 0.1) return t('composer.ctx.pctTiny', { value: fmtPercent(0.001, { maximumFractionDigits: 1 }) })
+  if (p < 10) return fmtPercent(p / 100, { maximumFractionDigits: 1 })
+  return fmtPercent(p / 100, { maximumFractionDigits: 0 })
 }
 
 export function mountComposer({ heroSlot, dockSlot }) {
@@ -95,42 +107,44 @@ export function mountComposer({ heroSlot, dockSlot }) {
     <div class="composer-wrap">
       <div class="composer-todos hidden" data-todos></div>
       <div class="composer-queue hidden" data-queue></div>
-      <div class="mention-pop hidden" data-mention-pop role="listbox" aria-label="Autocomplete suggestions"></div>
+      <div class="mention-pop hidden" data-mention-pop role="listbox" aria-label="${esc(t('composer.mention.ariaLabel'))}"></div>
       <form class="composer" autocomplete="off">
         <input type="file" accept="image/*" multiple class="hidden" data-image-input />
-        <label class="sr-only" for="composer-input">Message</label>
-        <textarea id="composer-input" rows="1" placeholder="Ask anything. @ files, $ skills, / commands — paste screenshots with Ctrl+V" spellcheck="true"></textarea>
+        <label class="sr-only" for="composer-input">${esc(t('composer.input.label'))}</label>
+        <textarea id="composer-input" rows="1" dir="auto" placeholder="${esc(t('composer.input.placeholder'))}" spellcheck="true"></textarea>
         <div class="composer-chips"></div>
         <div class="composer-bar">
           <div class="composer-left">
-            <button type="button" class="plus-orb" aria-haspopup="menu" aria-expanded="false" aria-label="Quick actions" title="Quick actions">${icon('plus')}</button>
-            <button type="button" class="perm-btn" data-perm aria-haspopup="menu" aria-expanded="false" title="Choose permission mode"></button>
-            <button type="button" class="plan-toggle" data-plan-toggle aria-pressed="false" title="Plan mode — read-only exploration before editing">${icon('layout-dashboard')}<span>Plan</span></button>
+            <button type="button" class="plus-orb" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(t('composer.quickActions.label'))}" title="${esc(t('composer.quickActions.label'))}">${icon('plus')}</button>
+            <button type="button" class="perm-btn" data-perm aria-haspopup="menu" aria-expanded="false" title="${esc(t('composer.permission.choose'))}"></button>
+            <button type="button" class="plan-toggle" data-plan-toggle aria-pressed="false" title="${esc(t('composer.plan.title'))}">${icon('layout-dashboard')}<span>${esc(t('composer.plan.label'))}</span></button>
           </div>
           <span class="grow"></span>
-          <div class="model-capsule" role="group" aria-label="Context, model and effort">
-            <button type="button" class="ctx-btn" data-ctx data-level="empty" aria-label="Context window" aria-expanded="false">
+          <div class="model-capsule" role="group" aria-label="${esc(t('composer.capsule.ariaLabel'))}">
+            <button type="button" class="ctx-btn" data-ctx data-level="empty" aria-label="${esc(t('composer.ctx.title'))}" aria-expanded="false">
               <svg class="ctx-ring" viewBox="0 0 20 20" aria-hidden="true">
                 <circle class="ctx-ring-track" cx="10" cy="10" r="${CTX_RING_R}" />
                 <circle class="ctx-ring-fill" cx="10" cy="10" r="${CTX_RING_R}" stroke-dasharray="${CTX_CIRC}" stroke-dashoffset="${CTX_CIRC}" />
               </svg>
             </button>
-            <button type="button" class="mc-model" aria-haspopup="menu" aria-expanded="false" title="Choose model"><span class="mc-logo">${icon('sparkles')}</span><span class="label"></span></button>
-            <button type="button" class="mc-effort" aria-haspopup="menu" aria-expanded="false" title="Choose reasoning effort"></button>
+            <button type="button" class="mc-model" aria-haspopup="menu" aria-expanded="false" title="${esc(t('composer.model.choose'))}"><span class="mc-logo">${icon('sparkles')}</span><span class="label"></span></button>
+            <button type="button" class="mc-effort" aria-haspopup="menu" aria-expanded="false" title="${esc(t('composer.effort.choose'))}"></button>
           </div>
-          <button type="button" class="stop-orb hidden" aria-label="Stop" title="Stop run">${STOP_GLYPH}</button>
-          <button type="submit" class="send-orb" aria-label="Send" title="Send (Enter)">${SEND_GLYPH}</button>
+          <button type="button" class="stop-orb hidden" aria-label="${esc(t('composer.stop.label'))}" title="${esc(t('composer.stop.title'))}">${STOP_GLYPH}</button>
+          <button type="submit" class="send-orb" aria-label="${esc(t('composer.send.label'))}" title="${esc(t('composer.send.titleEnter'))}">${SEND_GLYPH}</button>
         </div>
       </form>
       <div class="composer-meta">
-        <button type="button" class="meta-btn" data-host title="Workspace info">${icon('device-desktop')}<span class="truncate" data-hostname></span></button>
+        <button type="button" class="meta-btn" data-host title="${esc(t('composer.host.title'))}">${icon('device-desktop')}<span class="truncate" data-hostname></span></button>
       </div>
     </div>`)
 
   const form = root.querySelector('form')
+  const inputLabel = root.querySelector('label[for="composer-input"]')
   const ta = root.querySelector('textarea')
   const chips = root.querySelector('.composer-chips')
   const plus = root.querySelector('.plus-orb')
+  const capsuleEl = root.querySelector('.model-capsule')
   const ctxBtn = root.querySelector('[data-ctx]')
   const ctxFill = ctxBtn.querySelector('.ctx-ring-fill')
   const mcModel = root.querySelector('.mc-model')
@@ -145,6 +159,23 @@ export function mountComposer({ heroSlot, dockSlot }) {
   const queueBar = root.querySelector('[data-queue]')
   const mentionPop = root.querySelector('[data-mention-pop]')
   const imageInput = root.querySelector('[data-image-input]')
+
+  function applyLocaleChrome() {
+    mentionPop.setAttribute('aria-label', t('composer.mention.ariaLabel'))
+    if (inputLabel) inputLabel.textContent = t('composer.input.label')
+    ta.placeholder = t('composer.input.placeholder')
+    plus.title = t('composer.quickActions.label')
+    plus.setAttribute('aria-label', t('composer.quickActions.label'))
+    planBtn.title = t('composer.plan.title')
+    const planSpan = planBtn.querySelector('span')
+    if (planSpan) planSpan.textContent = t('composer.plan.label')
+    capsuleEl?.setAttribute('aria-label', t('composer.capsule.ariaLabel'))
+    mcEffort.title = t('composer.effort.choose')
+    stopBtn.title = t('composer.stop.title')
+    stopBtn.setAttribute('aria-label', t('composer.stop.label'))
+    sendBtn.setAttribute('aria-label', t('composer.send.label'))
+    hostBtn.title = t('composer.host.title')
+  }
 
   let currentKey = routeKey()
   let pendingImages = [] // { id, mimeType, dataBase64, name }
@@ -173,22 +204,22 @@ export function mountComposer({ heroSlot, dockSlot }) {
       todosBar.innerHTML = ''
       return
     }
-    const done = todos.filter((t) => t.status === 'completed').length
-    const activeItem = todos.find((t) => t.status === 'in-progress')
+    const done = todos.filter((item) => item.status === 'completed').length
+    const activeItem = todos.find((item) => item.status === 'in-progress')
     todosBar.classList.remove('hidden')
     todosBar.innerHTML = `
       <button type="button" class="todos-head" data-toggle-todos aria-expanded="${todosExpanded}">
         ${icon('circle-check', 'ti-sm')}
-        <span class="todos-title">Tasks</span>
-        <span class="todos-count num">${done}/${todos.length}</span>
-        ${!todosExpanded && activeItem ? `<span class="todos-active-preview truncate">${esc(activeItem.content)}</span>` : ''}
+        <span class="todos-title">${esc(t('composer.todos.title'))}</span>
+        <span class="todos-count num" dir="ltr">${esc(t('composer.todos.count', { done: fmtNumber(done), total: fmtNumber(todos.length) }))}</span>
+        ${!todosExpanded && activeItem ? `<span class="todos-active-preview truncate" dir="auto">${esc(activeItem.content)}</span>` : ''}
         <span class="grow"></span>
         ${icon(todosExpanded ? 'chevron-down' : 'chevron-right', 'ti-xs')}
       </button>
-      ${todosExpanded ? `<div class="todos-list">${todos.map((t) => `
-        <div class="todo-row is-${esc(t.status)}">
-          <span class="todo-dot">${t.status === 'completed' ? icon('check', 'ti-xs') : ''}</span>
-          <span class="todo-text">${esc(t.content)}</span>
+      ${todosExpanded ? `<div class="todos-list">${todos.map((item) => `
+        <div class="todo-row is-${esc(item.status)}">
+          <span class="todo-dot">${item.status === 'completed' ? icon('check', 'ti-xs') : ''}</span>
+          <span class="todo-text" dir="auto">${esc(item.content)}</span>
         </div>`).join('')}</div>` : ''}
     `
   }
@@ -206,12 +237,13 @@ export function mountComposer({ heroSlot, dockSlot }) {
       queueBar.innerHTML = ''
       return
     }
+    const removeLbl = t('composer.queue.remove')
     queueBar.classList.remove('hidden')
     queueBar.innerHTML = queued.map((q) => `
       <div class="queue-pill">
-        <span class="queue-badge">Queued${q.turnMode === 'plan' ? ' · Plan' : ''}</span>
-        <span class="queue-text truncate">${esc(q.text || `${q.attachmentsCount} image(s)`)}</span>
-        <button type="button" class="icon-btn xs" data-cancel-q="${esc(q.id)}" title="Remove queued message" aria-label="Remove queued message">${icon('x')}</button>
+        <span class="queue-badge">${esc(q.turnMode === 'plan' ? t('composer.queue.badgePlan') : t('composer.queue.badge'))}</span>
+        <span class="queue-text truncate" dir="auto">${esc(q.text || tp('composer.queue.images', q.attachmentsCount))}</span>
+        <button type="button" class="icon-btn xs" data-cancel-q="${esc(q.id)}" title="${esc(removeLbl)}" aria-label="${esc(removeLbl)}">${icon('x')}</button>
       </div>
     `).join('')
   }
@@ -226,11 +258,14 @@ export function mountComposer({ heroSlot, dockSlot }) {
     if (!files.length) return
     for (const file of files) {
       if (pendingImages.length >= MAX_ATTACH_IMAGES) {
-        toast(`Up to ${MAX_ATTACH_IMAGES} images per message`, 'info')
+        toast(tp('composer.toast.maxImages', MAX_ATTACH_IMAGES), 'info')
         break
       }
       if (file.size > MAX_IMAGE_BYTES) {
-        toast(`${file.name || 'Image'} exceeds 6 MB limit`, 'error')
+        toast(t('composer.toast.imageTooLarge', {
+          name: bidi(file.name || t('composer.image.fallbackName')),
+          limit: fmtBytes(MAX_IMAGE_BYTES),
+        }), 'error')
         continue
       }
       const reader = new FileReader()
@@ -305,13 +340,14 @@ export function mountComposer({ heroSlot, dockSlot }) {
       return
     }
     mentionPop.classList.remove('hidden')
-    const head = mentionState.kind === '@' ? 'Workspace files' : 'Skills'
+    const isFile = mentionState.kind === '@'
+    const head = isFile ? t('composer.mention.files') : t('composer.mention.skills')
     mentionPop.innerHTML = `<div class="mention-head">${esc(head)}</div>` +
       mentionState.items.map((it, i) => `
         <button type="button" class="mention-item${i === mentionState.idx ? ' active' : ''}" data-mi="${i}" role="option" aria-selected="${i === mentionState.idx}">
-          ${icon(mentionState.kind === '@' ? 'file-text' : 'sparkles', 'ti-sm')}
-          <span class="mention-primary truncate">${esc(it.label)}</span>
-          ${it.sub ? `<span class="mention-sub truncate">${esc(it.sub)}</span>` : ''}
+          ${icon(isFile ? 'file-text' : 'sparkles', 'ti-sm')}
+          <span class="mention-primary truncate" dir="${isFile ? 'ltr' : 'auto'}">${esc(it.label)}</span>
+          ${it.sub ? `<span class="mention-sub truncate" dir="${isFile ? 'ltr' : 'auto'}">${esc(it.sub)}</span>` : ''}
         </button>`).join('')
     mentionPop.querySelector('.mention-item.active')?.scrollIntoView({ block: 'nearest' })
   }
@@ -361,9 +397,10 @@ export function mountComposer({ heroSlot, dockSlot }) {
           try { cachedSkills = await api.skills() } catch { cachedSkills = [] }
         }
         if (seq !== mentionState.seq) return
-        const ql = query.toLowerCase()
+        const loc = getResolvedLocale()
+        const ql = query.toLocaleLowerCase(loc)
         const hits = (cachedSkills || [])
-          .filter((sk) => !ql || `${sk.name} ${sk.description}`.toLowerCase().includes(ql))
+          .filter((sk) => !ql || `${sk.name} ${sk.description}`.toLocaleLowerCase(loc).includes(ql))
           .slice(0, 12)
           .map((sk) => ({ label: sk.name, sub: sk.description, insert: sk.name }))
         if (!hits.length) { closeMention(); return }
@@ -512,21 +549,14 @@ export function mountComposer({ heroSlot, dockSlot }) {
     openEffortPicker(mcEffort, sel)
   })
 
-  const EFFORT_DESC = {
-    Low: 'Fast, light thinking',
-    Medium: 'Balanced speed & depth',
-    High: 'Deep reasoning',
-    Extra: 'Extended thinking budget',
-    Max: 'Maximum reasoning depth',
-  }
-
   function openEffortPicker(anchor, sel) {
     const levels = effortLevels(sel)
     const current = sel.effort || 'High'
+    const effortTitle = t('composer.effort.title')
     const box = el(`
       <div class="effort-picker">
-        <div class="effort-picker-head">Reasoning effort</div>
-        <div class="effort-picker-list" role="listbox" aria-label="Reasoning effort"></div>
+        <div class="effort-picker-head">${esc(effortTitle)}</div>
+        <div class="effort-picker-list" role="listbox" aria-label="${esc(effortTitle)}"></div>
       </div>
     `)
     const listEl = box.querySelector('.effort-picker-list')
@@ -534,11 +564,11 @@ export function mountComposer({ heroSlot, dockSlot }) {
 
     for (const lvl of levels) {
       const active = lvl === current
-      const desc = EFFORT_DESC[lvl] || ''
+      const desc = effortDesc(lvl)
       const item = el(`
         <button type="button" class="effort-item" role="menuitemradio" aria-checked="${active}">
           <span class="grow">
-            <span class="effort-item-name">${esc(lvl)}</span>
+            <span class="effort-item-name">${esc(effortDisplay(lvl))}</span>
             ${desc ? `<span class="effort-item-sub">${esc(desc)}</span>` : ''}
           </span>
           ${active ? icon('check', 'picker-check') : ''}
@@ -582,16 +612,16 @@ export function mountComposer({ heroSlot, dockSlot }) {
         <div class="picker-head">
           <label class="picker-search">
             ${icon('search')}
-            <input type="search" placeholder="Search models…" aria-label="Search models" autocomplete="off" spellcheck="false" />
-            <button type="button" class="picker-clear hidden" aria-label="Clear search">${icon('x')}</button>
+            <input type="search" dir="auto" placeholder="${esc(t('composer.model.searchPlaceholder'))}" aria-label="${esc(t('composer.model.searchLabel'))}" autocomplete="off" spellcheck="false" />
+            <button type="button" class="picker-clear hidden" aria-label="${esc(t('composer.model.clearSearch'))}">${icon('x')}</button>
           </label>
-          ${providers.length > 1 ? `<div class="picker-tabs" role="group" aria-label="Filter by provider"></div>` : ''}
+          ${providers.length > 1 ? `<div class="picker-tabs" role="group" aria-label="${esc(t('composer.model.filterByProvider'))}"></div>` : ''}
         </div>
-        <div class="picker-list" role="listbox" aria-label="Models"></div>
+        <div class="picker-list" role="listbox" aria-label="${esc(t('composer.model.listLabel'))}"></div>
         <div class="picker-foot">
           <button type="button" class="menu-item" data-manage>
             ${icon('adjustments')}
-            <span class="grow">Manage providers</span>
+            <span class="grow">${esc(t('composer.model.manageProviders'))}</span>
             ${icon('chevron-right', 'picker-foot-chev')}
           </button>
         </div>
@@ -640,7 +670,7 @@ export function mountComposer({ heroSlot, dockSlot }) {
         })
         tabsEl.appendChild(b)
       }
-      makeTab('all', '<span>All</span>')
+      makeTab('all', `<span>${esc(t('composer.model.tabAll'))}</span>`)
       for (const p of providers) {
         makeTab(p.id, `${providerLogoHtml(p, 'cpu', 'brand-logo-xs')}<span class="truncate">${esc(p.name)}</span>`)
       }
@@ -655,23 +685,24 @@ export function mountComposer({ heroSlot, dockSlot }) {
       if (scroll) target.scrollIntoView({ block: 'nearest' })
     }
 
-    function matchesQuery(p, m, tokens) {
+    function matchesQuery(p, m, tokens, loc) {
       if (!tokens.length) return true
-      const hay = `${m.label || ''} ${m.id || ''} ${p.name || ''}`.toLowerCase()
-      return tokens.every((t) => hay.includes(t))
+      const hay = `${m.label || ''} ${m.id || ''} ${p.name || ''}`.toLocaleLowerCase(loc)
+      return tokens.every((tok) => hay.includes(tok))
     }
 
     function renderList() {
       listEl.innerHTML = ''
       rowButtons = []
       focusIndex = -1
-      const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+      const loc = getResolvedLocale()
+      const tokens = query.trim().toLocaleLowerCase(loc).split(/\s+/).filter(Boolean)
       const visibleProviders = activeProvider === 'all'
         ? providers
         : providers.filter((p) => p.id === activeProvider)
 
       if (!visibleProviders.length) {
-        listEl.appendChild(el(`<div class="picker-empty"><span>No enabled providers</span></div>`))
+        listEl.appendChild(el(`<div class="picker-empty"><span>${esc(t('composer.model.noProviders'))}</span></div>`))
         return
       }
 
@@ -679,19 +710,22 @@ export function mountComposer({ heroSlot, dockSlot }) {
       let renderedGroups = 0
 
       for (const p of visibleProviders) {
-        const matched = p.models.filter((m) => matchesQuery(p, m, tokens))
+        const matched = p.models.filter((m) => matchesQuery(p, m, tokens, loc))
         if (tokens.length && !matched.length) continue
         const canAuth = Array.isArray(p.authMethods) && p.authMethods.length > 0
         const needsSignIn = !p.available && canAuth
-        const status = p.available ? '' : (p.statusDetail || 'Unavailable')
+        const status = p.available ? '' : (p.statusDetail || t('composer.provider.status.unavailable'))
         const bill = billingMeta(p.billingSource)
         const showHeader = activeProvider === 'all' || !!status
 
         if (showHeader) {
           const activeAcct = (p.accounts || []).find((a) => a.active) || (p.accounts || [])[0]
           const acctTip = redactEmailsPlain(cleanAccountText(activeAcct?.planLabel || activeAcct?.displayName || p.authAccount || ''))
+          const groupTitle = acctTip
+            ? t('composer.model.groupTitleAcct', { provider: p.name, account: acctTip, billing: bill.label })
+            : t('composer.model.groupTitle', { provider: p.name, billing: bill.label })
           const header = el(`
-            <div class="picker-group${renderedGroups > 0 ? ' spaced' : ''}" title="${esc(acctTip ? `${p.name} · ${acctTip} (${bill.label})` : `${p.name} · ${bill.label}`)}">
+            <div class="picker-group${renderedGroups > 0 ? ' spaced' : ''}" title="${esc(groupTitle)}">
               ${providerLogoHtml(p, 'cpu', 'brand-logo-xs')}
               <span class="grow truncate">${esc(p.name)}</span>
               <span class="billing-pill xs ${bill.cls}">${esc(bill.short)}</span>
@@ -699,7 +733,7 @@ export function mountComposer({ heroSlot, dockSlot }) {
                 ? (needsSignIn
                   ? `<button type="button" class="badge ${p.authState === 'pending' ? 'info' : p.authState === 'expired' ? 'danger' : 'warn'} badge-btn" data-open-auth>${esc(shortStatus(p))}</button>`
                   : `<span class="badge warn">${esc(shortStatus(p))}</span>`)
-                : `<span class="picker-group-count">${matched.length}</span>`}
+                : `<span class="picker-group-count">${esc(fmtNumber(matched.length))}</span>`}
             </div>
           `)
           const authBtn = header.querySelector('[data-open-auth]')
@@ -715,7 +749,7 @@ export function mountComposer({ heroSlot, dockSlot }) {
         renderedGroups++
 
         if (!matched.length) {
-          listEl.appendChild(el(`<div class="picker-item" aria-disabled="true"><span class="grow"><span class="picker-item-name muted">No models configured</span></span></div>`))
+          listEl.appendChild(el(`<div class="picker-item" aria-disabled="true"><span class="grow"><span class="picker-item-name muted">${esc(t('composer.model.noModels'))}</span></span></div>`))
           continue
         }
 
@@ -724,14 +758,14 @@ export function mountComposer({ heroSlot, dockSlot }) {
           const selected = !!(sel && sel.providerId === p.id && sel.modelId === m.id)
           const label = m.label || m.id
           // Only show raw model id as a quiet second line if the search specifically matched the id (not the label).
-          const showSub = tokens.length > 0 && label !== m.id && !tokens.every((t) => label.toLowerCase().includes(t))
-          const ctxLabel = m.contextWindow ? fmtNum(m.contextWindow) : ''
+          const showSub = tokens.length > 0 && label !== m.id && !tokens.every((tok) => label.toLocaleLowerCase(loc).includes(tok))
+          const ctxLabel = m.contextWindow ? fmtCompact(m.contextWindow) : ''
           const item = el(`
             <button type="button" class="picker-item" role="menuitemradio" aria-checked="${selected}" ${p.available ? '' : 'aria-disabled="true"'} title="${esc(m.id)}">
               <span class="picker-icon">${modelLogoHtml(m.id, label, p)}</span>
               <span class="grow">
-                <span class="picker-item-name truncate">${esc(label)}</span>
-                ${showSub ? `<span class="picker-item-sub truncate">${esc(m.id)}</span>` : ''}
+                <span class="picker-item-name truncate" dir="ltr">${esc(label)}</span>
+                ${showSub ? `<span class="picker-item-sub truncate" dir="ltr">${esc(m.id)}</span>` : ''}
               </span>
               ${ctxLabel ? `<span class="picker-ctx">${esc(ctxLabel)}</span>` : ''}
               ${selected ? icon('check', 'picker-check') : ''}
@@ -750,8 +784,8 @@ export function mountComposer({ heroSlot, dockSlot }) {
       if (!totalMatches && tokens.length) {
         const empty = el(`
           <div class="picker-empty">
-            <span>No models match "${esc(query.trim())}"</span>
-            <button type="button" class="btn sm btn-ghost" data-reset-q>Clear search</button>
+            <span>${esc(t('composer.model.noMatch', { query: bidi(query.trim()) }))}</span>
+            <button type="button" class="btn sm btn-ghost" data-reset-q>${esc(t('composer.model.clearSearch'))}</button>
           </div>
         `)
         empty.querySelector('[data-reset-q]').addEventListener('click', () => {
@@ -835,14 +869,14 @@ export function mountComposer({ heroSlot, dockSlot }) {
 
   function openQuickActions() {
     const box = document.createElement('div')
-    box.style.width = '268px'
+    box.style.minWidth = '268px'
     const inThread = state.route.type === 'thread'
     const wtOn = !inThread && state.draft.createWorktree
     box.innerHTML = `
-      <button type="button" class="menu-item" data-q="image">${icon('palette')}<span class="grow">Attach screenshot / image<span class="sub">Or paste directly with Ctrl+V</span></span></button>
-      <button type="button" class="menu-item" data-q="attach">${icon('paperclip')}<span class="grow">Attach file path<span class="sub">Reference a file with @path</span></span></button>
-      <button type="button" class="menu-item" data-q="worktree">${icon('git-branch')}<span class="grow">${inThread ? 'New worktree thread' : 'Create worktree'}<span class="sub">${inThread ? 'Branch off into an isolated git worktree' : 'Run this thread in its own git worktree'}</span></span>${wtOn ? icon('check', 'check') : ''}</button>
-      <button type="button" class="menu-item" data-q="slash">${icon('slash')}<span class="grow">Insert slash command<span class="sub">/handoff, /plan, /review, /test…</span></span>${icon('chevron-right')}</button>`
+      <button type="button" class="menu-item" data-q="image">${icon('palette')}<span class="grow">${esc(t('composer.quick.image'))}<span class="sub">${esc(t('composer.quick.imageSub'))}</span></span></button>
+      <button type="button" class="menu-item" data-q="attach">${icon('paperclip')}<span class="grow">${esc(t('composer.quick.attachPath'))}<span class="sub">${esc(t('composer.quick.attachPathSub'))}</span></span></button>
+      <button type="button" class="menu-item" data-q="worktree">${icon('git-branch')}<span class="grow">${esc(inThread ? t('composer.quick.worktreeThread') : t('composer.quick.createWorktree'))}<span class="sub">${esc(inThread ? t('composer.quick.worktreeThreadSub') : t('composer.quick.createWorktreeSub'))}</span></span>${wtOn ? icon('check', 'check') : ''}</button>
+      <button type="button" class="menu-item" data-q="slash">${icon('slash')}<span class="grow">${esc(t('composer.quick.slash'))}<span class="sub" dir="ltr">/handoff, /plan, /review, /test…</span></span>${icon('chevron-right')}</button>`
     box.addEventListener('click', (e) => {
       const q = e.target.closest('[data-q]')?.dataset.q
       if (q === 'image') { closePopover(); imageInput.click() }
@@ -862,12 +896,12 @@ export function mountComposer({ heroSlot, dockSlot }) {
 
   function showAttach(box) {
     box.innerHTML = `
-      <div class="menu-label">${icon('paperclip', 'ti-sm')}<span class="grow">Attach file path</span></div>
+      <div class="menu-label">${icon('paperclip', 'ti-sm')}<span class="grow">${esc(t('composer.quick.attachPath'))}</span></div>
       <form class="menu-form">
-        <input class="input mono" placeholder="src/main.rs" autofocus spellcheck="false" />
+        <input class="input mono" dir="ltr" placeholder="src/main.rs" autofocus spellcheck="false" />
         <div class="row">
-          <button type="button" class="btn sm btn-ghost" data-cancel>Cancel</button>
-          <button type="submit" class="btn sm btn-light">Attach</button>
+          <button type="button" class="btn sm btn-ghost" data-cancel>${esc(t('common.cancel'))}</button>
+          <button type="submit" class="btn sm btn-light">${esc(t('composer.attach'))}</button>
         </div>
       </form>`
     const input = box.querySelector('input')
@@ -884,8 +918,8 @@ export function mountComposer({ heroSlot, dockSlot }) {
   }
 
   function showSlash(box) {
-    box.innerHTML = `<div class="menu-label">${icon('slash', 'ti-sm')}<span class="grow">Slash commands</span></div>` +
-      SLASH_COMMANDS.map((c) => `<button type="button" class="menu-item" data-cmd="${esc(c.cmd)}"><span class="grow"><span class="mono">${esc(c.cmd)}</span><span class="sub" style="font-family:var(--font)">${esc(c.desc)}</span></span></button>`).join('')
+    box.innerHTML = `<div class="menu-label">${icon('slash', 'ti-sm')}<span class="grow">${esc(t('composer.slash.title'))}</span></div>` +
+      SLASH_COMMANDS.map((c) => `<button type="button" class="menu-item" data-cmd="${esc(c.cmd)}"><span class="grow"><span class="mono" dir="ltr">${esc(c.cmd)}</span><span class="sub" style="font-family:var(--font)">${esc(t(c.descKey))}</span></span></button>`).join('')
     box.addEventListener('click', (e) => {
       const b = e.target.closest('[data-cmd]')
       if (!b) return
@@ -911,9 +945,14 @@ export function mountComposer({ heroSlot, dockSlot }) {
       })
       socket.subscribeThread(detail.summary.id)
       navigate({ type: 'thread', id: detail.summary.id })
-      toast(detail.summary.branch ? `Worktree ready on ${detail.summary.branch}` : 'Worktree thread created', 'ok')
+      toast(
+        detail.summary.branch
+          ? t('composer.toast.worktreeReady', { branch: bidi(detail.summary.branch) })
+          : t('composer.toast.worktreeCreated'),
+        'ok',
+      )
     } catch (err) {
-      toast(`Could not create worktree: ${err.message}`, 'error')
+      toast(t('composer.toast.worktreeFailed', { error: bidi(err.message) }), 'error')
     }
   }
 
@@ -934,11 +973,12 @@ export function mountComposer({ heroSlot, dockSlot }) {
     const inThread = state.route.type === 'thread'
     const parts = []
     if (!inThread && state.draft.createWorktree) {
-      parts.push(`<span class="chip">${icon('git-branch')}New worktree<button type="button" aria-label="Remove worktree" data-x-wt>${icon('x', 'ti-xs')}</button></span>`)
+      parts.push(`<span class="chip">${icon('git-branch')}${esc(t('composer.chip.worktree'))}<button type="button" aria-label="${esc(t('composer.chip.removeWorktree'))}" data-x-wt>${icon('x', 'ti-xs')}</button></span>`)
     }
+    const rmImgLbl = t('composer.chip.removeImage')
     for (const img of pendingImages) {
       const src = `data:${img.mimeType};base64,${img.dataBase64}`
-      parts.push(`<span class="chip chip-img" title="${esc(img.name)}"><img src="${src}" alt="${esc(img.name)}" /><span class="truncate">${esc(img.name)}</span><button type="button" aria-label="Remove image" data-x-img="${esc(img.id)}">${icon('x', 'ti-xs')}</button></span>`)
+      parts.push(`<span class="chip chip-img" title="${esc(img.name)}"><img src="${src}" alt="${esc(img.name)}" /><span class="truncate" dir="auto">${esc(img.name)}</span><button type="button" aria-label="${esc(rmImgLbl)}" data-x-img="${esc(img.id)}">${icon('x', 'ti-xs')}</button></span>`)
     }
     chips.innerHTML = parts.join('')
     const xWt = chips.querySelector('[data-x-wt]')
@@ -1038,55 +1078,56 @@ export function mountComposer({ heroSlot, dockSlot }) {
     pop.dataset.level = m.level
     const isEst = m.usageEstimated || m.limitInferred
     const sessionParts = []
-    if (m.totalIn + m.totalOut > 0) sessionParts.push(`${fmtNum(m.totalIn + m.totalOut)} tok`)
-    if (m.turns > 0) sessionParts.push(`${m.turns} turn${m.turns === 1 ? '' : 's'}`)
-    const costStr = fmtCost(m.totalCost)
+    if (m.totalIn + m.totalOut > 0) sessionParts.push(t('composer.ctx.tokens', { count: fmtCompact(m.totalIn + m.totalOut) }))
+    if (m.turns > 0) sessionParts.push(tp('composer.ctx.turns', m.turns))
+    const costStr = m.totalCost > 0 ? fmtCurrency(m.totalCost) : ''
     if (costStr) sessionParts.push(costStr)
     const speedStr = fmtTps(m.lastSpeed)
+    const estSuffix = `<span class="muted"> ${esc(t('composer.ctx.estShort'))}</span>`
 
     const rows = []
     rows.push(`
       <div class="ctx-row">
-        <span class="ctx-k">Model</span>
-        <span class="ctx-v ctx-model-v">${modelLogoHtml(m.sel?.modelId, m.label, m.prov)}<span class="truncate">${esc(m.label)}</span></span>
+        <span class="ctx-k">${esc(t('composer.ctx.model'))}</span>
+        <span class="ctx-v ctx-model-v" dir="ltr">${modelLogoHtml(m.sel?.modelId, m.label, m.prov)}<span class="truncate">${esc(m.label)}</span></span>
       </div>`)
     rows.push(`
       <div class="ctx-row">
-        <span class="ctx-k">Window</span>
-        <span class="ctx-v num">${esc(fmtExact(m.limit))} tok${m.limitInferred ? '<span class="muted"> est.</span>' : ''}</span>
+        <span class="ctx-k">${esc(t('composer.ctx.window'))}</span>
+        <span class="ctx-v num">${esc(t('composer.ctx.tokensExact', { count: fmtNumber(Math.max(0, Math.round(m.limit || 0))) }))}${m.limitInferred ? estSuffix : ''}</span>
       </div>`)
     if (m.msgsCount > 0) {
       rows.push(`
         <div class="ctx-row">
-          <span class="ctx-k">Conversation</span>
-          <span class="ctx-v num">${esc(fmtExact(m.convTokens))} tok${m.usageEstimated ? '<span class="muted"> est.</span>' : ''}</span>
+          <span class="ctx-k">${esc(t('composer.ctx.conversation'))}</span>
+          <span class="ctx-v num">${esc(t('composer.ctx.tokensExact', { count: fmtNumber(Math.max(0, Math.round(m.convTokens || 0))) }))}${m.usageEstimated ? estSuffix : ''}</span>
         </div>`)
     }
     if (m.draftTokens > 0) {
       rows.push(`
         <div class="ctx-row">
-          <span class="ctx-k">Unsent draft</span>
-          <span class="ctx-v num ctx-v-draft">+${esc(fmtExact(m.draftTokens))} tok</span>
+          <span class="ctx-k">${esc(t('composer.ctx.draft'))}</span>
+          <span class="ctx-v num ctx-v-draft" dir="ltr">${esc(t('composer.ctx.tokensAdded', { count: fmtNumber(Math.max(0, Math.round(m.draftTokens || 0))) }))}</span>
         </div>`)
     }
     if (m.lastIn > 0) {
       rows.push(`
         <div class="ctx-row">
-          <span class="ctx-k">Last turn</span>
-          <span class="ctx-v num">${esc(fmtNum(m.lastIn))} in · ${esc(fmtNum(m.lastOut))} out</span>
+          <span class="ctx-k">${esc(t('composer.ctx.lastTurn'))}</span>
+          <span class="ctx-v num">${esc(t('composer.ctx.inOut', { in: fmtCompact(m.lastIn), out: fmtCompact(m.lastOut) }))}</span>
         </div>`)
     }
     if (sessionParts.length) {
       rows.push(`
         <div class="ctx-row">
-          <span class="ctx-k">Thread total</span>
+          <span class="ctx-k">${esc(t('composer.ctx.threadTotal'))}</span>
           <span class="ctx-v num">${esc(sessionParts.join(' · '))}</span>
         </div>`)
     }
     if (speedStr) {
       rows.push(`
         <div class="ctx-row">
-          <span class="ctx-k">Last speed</span>
+          <span class="ctx-k">${esc(t('composer.ctx.lastSpeed'))}</span>
           <span class="ctx-v num">${esc(speedStr)}</span>
         </div>`)
     }
@@ -1099,41 +1140,50 @@ export function mountComposer({ heroSlot, dockSlot }) {
       const methodTxt = acct ? authMethodLabel(acct.authKind, acct.methodId) : ''
       rows.push(`
         <div class="ctx-row">
-          <span class="ctx-k">Billing</span>
+          <span class="ctx-k">${esc(t('composer.ctx.billing'))}</span>
           <span class="ctx-v"><span class="billing-pill xs ${bill.cls}">${esc(bill.label)}</span></span>
         </div>`)
       if (acctName || methodTxt) {
         const cleanAcct = cleanAccountText(acctName)
         rows.push(`
           <div class="ctx-row">
-            <span class="ctx-k">Account</span>
+            <span class="ctx-k">${esc(t('composer.ctx.account'))}</span>
             <span class="ctx-v truncate" title="${esc(redactEmailsPlain([cleanAcct, methodTxt].filter(Boolean).join(' · ')))}">${maskEmailsHtml(cleanAcct || methodTxt)}</span>
           </div>`)
       }
     }
+    const msgsSummary = m.msgsCount === 0
+      ? t('composer.ctx.emptyThread')
+      : (m.toolSteps
+        ? t('composer.ctx.msgsAndTools', { msgs: tp('composer.ctx.msgs', m.msgsCount), tools: tp('composer.ctx.tools', m.toolSteps) })
+        : tp('composer.ctx.msgs', m.msgsCount))
     rows.push(`
       <div class="ctx-row">
-        <span class="ctx-k">Messages</span>
-        <span class="ctx-v num">${m.msgsCount === 0 ? 'Empty thread' : `${m.msgsCount} msg${m.msgsCount === 1 ? '' : 's'}${m.toolSteps ? ` · ${m.toolSteps} tool${m.toolSteps === 1 ? '' : 's'}` : ''}`}</span>
+        <span class="ctx-k">${esc(t('composer.ctx.messages'))}</span>
+        <span class="ctx-v num">${esc(msgsSummary)}</span>
       </div>`)
+
+    const usedOfLimitHtml = esc(t('composer.ctx.usedOfLimit', { used: '\u0001', limit: '\u0002' }))
+      .replace('\u0001', `<strong class="num">${esc(fmtCompact(m.usedTokens))}</strong>`)
+      .replace('\u0002', `<span class="muted num">${esc(fmtCompact(m.limit))}</span>`)
 
     pop.innerHTML = `
       <div class="ctx-head">
-        <span class="ctx-title">Context window${isEst ? '<span class="ctx-est">Est.</span>' : ''}</span>
+        <span class="ctx-title">${esc(t('composer.ctx.title'))}${isEst ? `<span class="ctx-est">${esc(t('composer.ctx.est'))}</span>` : ''}</span>
         <span class="ctx-pct num">${esc(fmtPct(m.pct))}</span>
       </div>
       <div class="ctx-meter">
         <div class="ctx-meter-nums">
-          <span><strong class="num">${esc(fmtNum(m.usedTokens))}</strong><span class="muted num"> / ${esc(fmtNum(m.limit))}</span></span>
-          <span class="ctx-rem num">${esc(fmtNum(m.remaining))} left</span>
+          <span>${usedOfLimitHtml}</span>
+          <span class="ctx-rem num">${esc(t('composer.ctx.left', { count: fmtCompact(m.remaining) }))}</span>
         </div>
-        <div class="ctx-bar" role="progressbar" aria-valuenow="${Math.min(100, Math.round(m.pct))}" aria-valuemin="0" aria-valuemax="100">
+        <div class="ctx-bar" role="progressbar" aria-valuenow="${Math.min(100, Math.round(m.pct))}" aria-valuetext="${esc(fmtPct(m.pct))}" aria-valuemin="0" aria-valuemax="100">
           <i class="ctx-bar-conv" style="width:${m.convPct.toFixed(2)}%"></i>
           ${m.draftPct > 0 ? `<i class="ctx-bar-draft" style="width:${m.draftPct.toFixed(2)}%"></i>` : ''}
         </div>
       </div>
       <div class="ctx-rows">${rows.join('')}</div>
-      ${m.pct >= 80 ? `<div class="ctx-hint">${icon('alert-triangle', 'ti-xs')}<span>Near context limit — consider starting a new thread.</span></div>` : ''}
+      ${m.pct >= 80 ? `<div class="ctx-hint">${icon('alert-triangle', 'ti-xs')}<span>${esc(t('composer.ctx.nearLimit'))}</span></div>` : ''}
     `
   }
 
@@ -1249,7 +1299,11 @@ export function mountComposer({ heroSlot, dockSlot }) {
     const visualPct = m.usedTokens === 0 ? 0 : Math.min(100, Math.max(3.5, m.pct))
     const offset = +(CTX_CIRC * (1 - visualPct / 100)).toFixed(3)
     ctxFill.setAttribute('stroke-dashoffset', String(offset))
-    ctxBtn.setAttribute('aria-label', `Context window: ${fmtPct(m.pct)} used (${fmtNum(m.usedTokens)} of ${fmtNum(m.limit)} tokens)`)
+    ctxBtn.setAttribute('aria-label', t('composer.ctx.ariaLabel', {
+      pct: fmtPct(m.pct),
+      used: fmtCompact(m.usedTokens),
+      limit: fmtCompact(m.limit),
+    }))
     if (ctxPop) {
       renderContextPopContent(ctxPop, m)
       placeContextPop()
@@ -1258,10 +1312,11 @@ export function mountComposer({ heroSlot, dockSlot }) {
 
   function openPermissionPicker(anchor) {
     const current = composerPermission()
+    const permTitle = t('composer.permission.title')
     const box = el(`
       <div class="effort-picker">
-        <div class="effort-picker-head">Permission mode</div>
-        <div class="effort-picker-list" role="menu" aria-label="Permission mode"></div>
+        <div class="effort-picker-head">${esc(permTitle)}</div>
+        <div class="effort-picker-list" role="menu" aria-label="${esc(permTitle)}"></div>
       </div>
     `)
     const listEl = box.querySelector('.effort-picker-list')
@@ -1269,7 +1324,7 @@ export function mountComposer({ heroSlot, dockSlot }) {
 
     for (const mode of PERMISSION_MODES) {
       const active = mode === current
-      const desc = PERMISSION_DESC[mode] || ''
+      const desc = PERMISSION_DESC_KEYS[mode] ? t(PERMISSION_DESC_KEYS[mode]) : ''
       const item = el(`
         <button type="button" class="effort-item perm-item" data-mode="${esc(mode)}" role="menuitemradio" aria-checked="${active}">
           <span class="perm-item-ic">${icon(PERMISSION_ICON[mode] || 'shield-lock')}</span>
@@ -1310,12 +1365,12 @@ export function mountComposer({ heroSlot, dockSlot }) {
   }
 
   function shortStatus(p) {
-    if (p.authState === 'pending') return 'Signing in…'
-    if (p.authState === 'expired') return 'Expired · Reconnect'
-    if (p.authSupported && p.authState === 'signed-out') return 'Connect'
-    if (!p.available && /cli|acp/.test(p.kind)) return 'CLI not found'
-    if (!p.hasApiKey && /openai|anthropic|gemini/.test(p.kind)) return 'Connect'
-    return 'Unavailable'
+    if (p.authState === 'pending') return t('composer.provider.status.signingIn')
+    if (p.authState === 'expired') return t('composer.provider.status.expired')
+    if (p.authSupported && p.authState === 'signed-out') return t('composer.provider.status.connect')
+    if (!p.available && /cli|acp/.test(p.kind)) return t('composer.provider.status.cliNotFound')
+    if (!p.hasApiKey && /openai|anthropic|gemini/.test(p.kind)) return t('composer.provider.status.connect')
+    return t('composer.provider.status.unavailable')
   }
 
   // ── Render ──
@@ -1327,8 +1382,8 @@ export function mountComposer({ heroSlot, dockSlot }) {
     sendBtn.classList.toggle('hidden', running && !hasContent)
     sendBtn.disabled = !hasContent || state.sending
     sendBtn.title = running
-      ? 'Queue follow-up message (runs next)'
-      : (state.settings?.sendKey === 'mod-enter' ? 'Send (Ctrl+Enter)' : 'Send (Enter)')
+      ? t('composer.send.titleQueue')
+      : (state.settings?.sendKey === 'mod-enter' ? t('composer.send.titleModEnter') : t('composer.send.titleEnter'))
   }
 
   function renderControls() {
@@ -1342,19 +1397,23 @@ export function mountComposer({ heroSlot, dockSlot }) {
     mcModel.querySelector('.label').textContent = modelLabel(sel)
     if (prov) {
       const bill = billingMeta(prov.billingSource)
-      const who = prov.authAccount ? ` · ${redactEmailsPlain(cleanAccountText(prov.authAccount))}` : ''
-      mcModel.title = `${modelLabel(sel)} (${prov.name} · ${bill.label}${who})`
+      const acct = prov.authAccount ? redactEmailsPlain(cleanAccountText(prov.authAccount)) : ''
+      mcModel.title = acct
+        ? t('composer.model.buttonTitleAcct', { model: modelLabel(sel), provider: prov.name, billing: bill.label, account: acct })
+        : t('composer.model.buttonTitle', { model: modelLabel(sel), provider: prov.name, billing: bill.label })
     } else {
-      mcModel.title = 'Choose model'
+      mcModel.title = t('composer.model.choose')
     }
-    mcEffort.textContent = sel?.effort || 'High'
+    mcEffort.textContent = effortDisplay(sel?.effort || 'High')
     const perm = composerPermission()
     const fullLabel = PERMISSION_LABEL[perm] || perm
-    const shortLabel = PERMISSION_SHORT[perm] || fullLabel
-    const permDesc = PERMISSION_DESC[perm] || ''
+    const shortLabel = PERMISSION_SHORT_KEYS[perm] ? t(PERMISSION_SHORT_KEYS[perm]) : fullLabel
+    const permDesc = PERMISSION_DESC_KEYS[perm] ? t(PERMISSION_DESC_KEYS[perm]) : ''
     permBtn.dataset.mode = perm
-    permBtn.title = permDesc ? `Permission: ${fullLabel} — ${permDesc}` : `Permission: ${fullLabel}`
-    permBtn.setAttribute('aria-label', `Permission mode: ${fullLabel}`)
+    permBtn.title = permDesc
+      ? t('composer.permission.buttonTitleDesc', { label: fullLabel, desc: permDesc })
+      : t('composer.permission.buttonTitle', { label: fullLabel })
+    permBtn.setAttribute('aria-label', t('composer.permission.buttonAria', { label: fullLabel }))
     permBtn.innerHTML = `${icon(PERMISSION_ICON[perm] || 'shield-lock')}<span class="perm-label">${esc(shortLabel)}</span>`
     renderPlanToggle()
     renderTodos()
@@ -1364,7 +1423,7 @@ export function mountComposer({ heroSlot, dockSlot }) {
   }
 
   function renderHost() {
-    hostName.textContent = state.host?.hostname || (state.connection === 'online' ? 'Local host' : 'Offline')
+    hostName.textContent = state.host?.hostname || (state.connection === 'online' ? t('composer.host.local') : t('composer.host.offline'))
   }
 
   function place() {
@@ -1411,6 +1470,13 @@ export function mountComposer({ heroSlot, dockSlot }) {
   on('threads', renderSendState)
   on('host', renderHost)
   on('connection', renderHost)
+  on('locale', () => {
+    applyLocaleChrome()
+    renderChips()
+    renderControls()
+    renderHost()
+    if (mentionState.open) renderMentionPop()
+  })
   on('composer:focus', () => requestAnimationFrame(() => ta.focus({ preventScroll: true })))
   on('composer:insert', (text) => insertAtCursor(text))
 

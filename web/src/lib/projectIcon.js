@@ -2,6 +2,7 @@
 // uploaded image rendering for project tiles across sidebar, topbar, and modals.
 
 import { icon, esc } from '../core/util.js'
+import { t } from '../core/i18n.js'
 
 export const PROJECT_ICON_PRESETS = [
   'folder',
@@ -23,14 +24,39 @@ export const PROJECT_ICON_PRESETS = [
   'robot',
 ]
 
+const ICON_LABEL_KEYS = {
+  folder: 'addProject.iconName.folder',
+  code: 'addProject.iconName.code',
+  'terminal-2': 'addProject.iconName.terminal2',
+  sparkles: 'addProject.iconName.sparkles',
+  flame: 'addProject.iconName.flame',
+  bolt: 'addProject.iconName.bolt',
+  cpu: 'addProject.iconName.cpu',
+  database: 'addProject.iconName.database',
+  cloud: 'addProject.iconName.cloud',
+  world: 'addProject.iconName.world',
+  box: 'addProject.iconName.box',
+  apps: 'addProject.iconName.apps',
+  puzzle: 'addProject.iconName.puzzle',
+  palette: 'addProject.iconName.palette',
+  server: 'addProject.iconName.server',
+  'file-code': 'addProject.iconName.fileCode',
+  robot: 'addProject.iconName.robot',
+}
+
+export function projectIconLabel(name) {
+  const key = ICON_LABEL_KEYS[name]
+  return key ? t(key) : String(name || '')
+}
+
 export const PROJECT_ICON_COLORS = [
-  { value: '', label: 'Default', swatch: '#b8b8b8' },
-  { value: '#529bff', label: 'Blue', swatch: '#529bff' },
-  { value: '#34d399', label: 'Green', swatch: '#34d399' },
-  { value: '#fbbf24', label: 'Amber', swatch: '#fbbf24' },
-  { value: '#fb923c', label: 'Orange', swatch: '#fb923c' },
-  { value: '#a78bfa', label: 'Violet', swatch: '#a78bfa' },
-  { value: '#f472b6', label: 'Rose', swatch: '#f472b6' },
+  { value: '', labelKey: 'common.default', get label() { return t(this.labelKey) }, swatch: '#b8b8b8' },
+  { value: '#529bff', labelKey: 'addProject.color.blue', get label() { return t(this.labelKey) }, swatch: '#529bff' },
+  { value: '#34d399', labelKey: 'addProject.color.green', get label() { return t(this.labelKey) }, swatch: '#34d399' },
+  { value: '#fbbf24', labelKey: 'addProject.color.amber', get label() { return t(this.labelKey) }, swatch: '#fbbf24' },
+  { value: '#fb923c', labelKey: 'addProject.color.orange', get label() { return t(this.labelKey) }, swatch: '#fb923c' },
+  { value: '#a78bfa', labelKey: 'addProject.color.violet', get label() { return t(this.labelKey) }, swatch: '#a78bfa' },
+  { value: '#f472b6', labelKey: 'addProject.color.rose', get label() { return t(this.labelKey) }, swatch: '#f472b6' },
 ]
 
 export function parseProjectIcon(raw) {
