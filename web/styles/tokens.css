@@ -27,19 +27,19 @@
   --divider: #ffffff14;
   --float-shadow: 0 12px 32px rgb(0 0 0 / 42%);
 
-  /* Text */
-  --text-strong: #f2f2f2;
-  --text-body: #e0e0e0;
-  --text-secondary: #9a9a9a;
-  --text-muted: #6e6e6e;
-  --text-faint: #4e4e4e;
+  /* Text — soft matte off-white ladder to reduce harsh black-on-white glare */
+  --text-strong: #d8d8dc;
+  --text-body: #c4c4ca;
+  --text-secondary: #82828a;
+  --text-muted: #5f5f66;
+  --text-faint: #44444a;
 
   /* Accents — #004dff ONLY on the Send orb, #529bff ONLY on switches, tool dots, pending pills */
   --brand-blue: #004dff;
   --brand-blue-hover: #1a62ff;
   --accent: #529bff;
-  --btn-light-bg: #f2f2f2;
-  --btn-light-hover: #dcdcdc;
+  --btn-light-bg: #d8d8dc;
+  --btn-light-hover: #c5c5cb;
   --btn-light-fg: #0a0a0a;
 
   --ok: #34d399;

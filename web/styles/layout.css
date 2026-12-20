@@ -34,8 +34,8 @@ html.is-desktop.sb-glass .app {
 html.is-desktop.sb-glass .sidebar {
   background: rgb(var(--sb-glass-rgb, 2 2 3) / var(--sb-glass-alpha, 80%));
   box-shadow: inset -1px 0 0 rgb(255 255 255 / 7%);
-  --text-secondary: #aeaeb6;
-  --text-muted: #7c7c84;
+  --text-secondary: #86868f;
+  --text-muted: #63636b;
 }
 
 html.is-desktop.sb-glass .sidebar .sb-search {
@@ -111,11 +111,12 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
   width: 24px;
   height: 24px;
   flex: none;
+  opacity: .84;
   pointer-events: none;
-  transition: transform var(--t-hover) var(--ease);
+  transition: transform var(--t-hover) var(--ease), opacity var(--t-hover) var(--ease);
 }
 
-.sb-head:hover .sb-brand { transform: translate(-50%, -50%) rotate(-10deg); }
+.sb-head:hover .sb-brand { transform: translate(-50%, -50%) rotate(-10deg); opacity: .96; }
 
 .sb-hist {
   position: relative;
@@ -153,7 +154,7 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
   padding: 0 10px;
   border-radius: 10px;
   background: transparent;
-  color: var(--text-body);
+  color: var(--text-secondary);
   font-size: 13.5px;
   text-align: left;
   transition: background var(--t-hover) var(--ease), color var(--t-hover) var(--ease), transform var(--t-press) var(--ease);
@@ -161,7 +162,7 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
 
 .sb-nav-item:hover {
   background: var(--surface-hover);
-  color: var(--text-strong);
+  color: var(--text-body);
 }
 
 .sb-nav-item:active {
@@ -179,7 +180,7 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-secondary);
+  color: var(--text-muted);
   flex: none;
   transition: color var(--t-hover) var(--ease);
 }
@@ -189,7 +190,10 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
   height: 16px;
 }
 
-.sb-nav-item:hover .sb-nav-ic,
+.sb-nav-item:hover .sb-nav-ic {
+  color: var(--text-body);
+}
+
 .sb-nav-item.active .sb-nav-ic {
   color: var(--text-strong);
 }
@@ -231,6 +235,10 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
   width: 28px;
   height: 28px;
   border-radius: 9px;
+  color: var(--text-muted);
+}
+.sb-utility .icon-btn:hover {
+  color: var(--text-body);
 }
 .sb-utility .icon-btn .ti {
   transition: transform var(--t-hover) var(--ease-spring);
