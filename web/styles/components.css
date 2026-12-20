@@ -2651,6 +2651,8 @@ body.resizing-term .term-resizer::after { background: #ffffff30; }
   min-width: 0;
 }
 .cat-connect-body {
+  flex: 1;
+  min-height: 0;
   padding: 6px 20px 20px;
   display: flex;
   flex-direction: column;
@@ -3151,11 +3153,14 @@ html.has-bg .sb-search:focus-within { background: rgb(24 24 24 / 86%); }
 .set-body,
 .set-nav,
 .usage-scroll,
+.usage-quota-list,
+.usage-models-list,
 .picker-list,
 .palette-list,
 .drawer-body,
 .settled-list,
 .ic,
+.ic-quotas,
 .popover,
 .work-live-rows,
 .work-note-detail {
@@ -3164,11 +3169,36 @@ html.has-bg .sb-search:focus-within { background: rgb(24 24 24 / 86%); }
   touch-action: pan-y;
 }
 
+/* Prevent flex-column scroll containers from crushing/slicing children with overflow:hidden */
+:where(
+  .modal,
+  .usage-scroll,
+  .usage-quota-list,
+  .usage-models-list,
+  .drawer-body,
+  .auth-body,
+  .cat-connect-body,
+  .owner-body,
+  .sub-modal-body,
+  .sub-inline-chat,
+  .picker-list,
+  .settled-list,
+  .set-nav-scroll,
+  .todos-list,
+  .work-live-rows,
+  .work-panel-body,
+  .sub-child-list,
+  .ic-quotas
+) > * {
+  flex-shrink: 0;
+}
+
 /* ═════════════ Usage & Quotas modal ═════════════ */
 .modal-usage {
   width: min(604px, 100%);
-  max-height: min(650px, calc(100dvh - 36px));
+  max-height: min(680px, calc(100dvh - 36px));
   padding-bottom: 14px;
+  overflow: hidden;
 }
 .usage-scroll {
   flex: 1;
@@ -3218,6 +3248,21 @@ html.has-bg .sb-search:focus-within { background: rgb(24 24 24 / 86%); }
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  flex: none;
+}
+.usage-quota-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.usage-models-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 276px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 .usage-prov-head {
   display: flex;
@@ -4336,12 +4381,16 @@ html.has-bg .sb-search:focus-within { background: rgb(24 24 24 / 86%); }
   line-height: 1.4;
 }
 .auth-body {
+  flex: 1;
+  min-height: 0;
   padding: 4px 18px 18px;
   display: flex;
   flex-direction: column;
   gap: 13px;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
 }
 .auth-foot {
   padding: 12px 18px;
@@ -5036,8 +5085,13 @@ html.has-bg .sb-search:focus-within { background: rgb(24 24 24 / 86%); }
   flex-wrap: wrap;
 }
 .owner-body {
+  flex: 1;
+  min-height: 0;
   padding: 18px 20px 24px;
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -5330,9 +5384,13 @@ html.has-bg .sb-search:focus-within { background: rgb(24 24 24 / 86%); }
   font-size: 12px;
 }
 .sub-modal-body {
+  flex: 1;
+  min-height: 0;
   padding: 16px 18px 22px;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -5477,6 +5535,9 @@ html.has-bg .sb-search:focus-within { background: rgb(24 24 24 / 86%); }
   display: flex;
   flex-direction: column;
   gap: 10px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-inline-end: 2px;
 }
 .ic-q-card {
   display: flex;

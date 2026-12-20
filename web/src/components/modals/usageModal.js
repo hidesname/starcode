@@ -118,7 +118,7 @@ export function openUsageModal() {
           ? `<div class="usage-note err">${icon('alert-triangle', 'ti-sm')}<span>${maskEmailsHtml(q.error)}</span></div>`
           : grouped.size === 0
             ? `<div class="usage-note">${esc(t('usage.quotas.empty'))}</div>`
-            : [...grouped.entries()].map(([groupName, rows]) => `
+            : `<div class="usage-quota-list">${[...grouped.entries()].map(([groupName, rows]) => `
               <div class="quota-group">
                 <div class="quota-group-name" style="display:flex;align-items:center;gap:6px">${usageGroupLogosHtml(groupName, { kind: q.kind, name: q.providerName, id: q.providerId })}<span>${esc(groupName)}</span></div>
                 ${rows.map((r) => {
@@ -133,7 +133,7 @@ export function openUsageModal() {
                     <div class="quota-track"><i class="${quotaTone(pct)}" style="width:${pct}%"></i></div>
                   </div>`
                 }).join('')}
-              </div>`).join('')}
+              </div>`).join('')}</div>`}
       </div>`
     }
     return html
@@ -178,7 +178,7 @@ export function openUsageModal() {
       <div class="usage-card">
         ${!(u.models || []).length
           ? `<div class="usage-empty">${esc(t('usage.models.empty'))}</div>`
-          : (u.models || []).map((m) => {
+          : `<div class="usage-models-list">${(u.models || []).map((m) => {
             const toks = (m.inputTokens || 0) + (m.outputTokens || 0)
             const share = Math.max(4, Math.round((toks / maxModelTokens) * 100))
             const tps = m.avgTokensPerSec ? fmtTps(m.avgTokensPerSec) : ''
@@ -196,7 +196,7 @@ export function openUsageModal() {
               <div class="usage-model-meta num">${parts.length ? esc(parts.join('  ·  ')) : esc(t('usage.models.noTelemetry'))}</div>
               <div class="usage-share"><i style="width:${share}%"></i></div>
             </div>`
-          }).join('')}
+          }).join('')}</div>`}
       </div>
     `
   }
