@@ -434,6 +434,26 @@ pub enum ToolStepStatus {
     Failed,
 }
 
+/// A single chronological entry inside a delegated subagent's own conversation.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentChatEntry {
+    /// Entry type: `"prompt"` | `"thinking"` | `"tool"` | `"message"` | `"error"`.
+    pub kind: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub input: Option<String>,
+    #[serde(default)]
+    pub output: Option<String>,
+    #[serde(default)]
+    pub timestamp: Option<String>,
+}
+
 /// Structured metadata attached to a `ToolStep` representing a delegated subagent.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -450,9 +470,21 @@ pub struct SubagentStepMeta {
     #[serde(default)]
     pub prompt_preview: String,
     #[serde(default)]
+    pub full_prompt: Option<String>,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
+    #[serde(default)]
+    pub current_action: Option<String>,
+    #[serde(default)]
     pub tool_count: u32,
     #[serde(default)]
     pub child_steps: Vec<String>,
+    #[serde(default)]
+    pub entries: Vec<SubagentChatEntry>,
+    #[serde(default)]
+    pub input_tokens: Option<u64>,
+    #[serde(default)]
+    pub output_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

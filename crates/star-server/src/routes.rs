@@ -52,6 +52,7 @@ pub fn api_router() -> Router<AppState> {
                 .delete(clear_owner_config),
         )
         .route("/owner/stats", get(get_owner_stats))
+        .route("/subagents/{conversation_id}", get(get_subagent_transcript))
         .route("/usage", get(get_usage))
         .route("/projects", get(list_projects).post(create_project))
         .route(
@@ -1952,4 +1953,22 @@ async fn get_owner_stats(
         "telemetryError": telemetry_error,
         "github": github,
     })))
+}
+
+async fn get_subagent_transcript(
+    Path(conversation_id): Path<String>,
+) -> Result<Json<star_providers::subagent_transcript::ParsedSubagentTranscript>, ApiError> {
+    if !star_providers::subagent_transcript::is_valid_conversation_id(&conversation_id) {
+        return Err(ApiError::bad_request("Invalid subagent conversation ID"));
+    }
+    let cid = conversation_id.clone();
+    let parsed = tokio::task::spawn_blocking(move || {
+        star_providers::subagent_transcript::read_agy_child_transcript(&cid)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("transcript read failed: {e}")))?;
+    match parsed {
+        Some(p) => Ok(Json(p)),
+        None => Err(ApiError::not_found("Subagent transcript not found")),
+    }
 }

@@ -433,7 +433,26 @@ async fn execute_turn_task(
         *active_thought_started_iso = None;
     };
 
-    while let Some(ev) = ev_rx.recv().await {
+    let mut subagent_tick = tokio::time::interval(std::time::Duration::from_millis(700));
+    subagent_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    loop {
+        let ev = tokio::select! {
+            biased;
+            maybe_ev = ev_rx.recv() => {
+                match maybe_ev {
+                    Some(e) => e,
+                    None => break,
+                }
+            }
+            _ = subagent_tick.tick() => {
+                if *cancel_rx.borrow() {
+                    break;
+                }
+                refresh_live_agy_subagents(&mut assistant_msg, &live_msg, &state, &thread_id);
+                continue;
+            }
+        };
         if *cancel_rx.borrow() {
             break;
         }
@@ -586,14 +605,47 @@ async fn execute_turn_task(
                         text: String::new(),
                     });
                 }
-                // Preserve started_at & subagent metadata across Running -> Completed/Failed upserts
+                // Preserve started_at & rich subagent metadata across Running -> Completed/Failed upserts
                 // and backfill duration_ms automatically when a CLI runner didn't supply one.
                 if let Some(prev) = assistant_msg.tool_steps.iter().find(|s| s.id == step.id) {
                     if step.started_at.is_none() {
                         step.started_at = prev.started_at.clone();
                     }
-                    if step.subagent.is_none() {
-                        step.subagent = prev.subagent.clone();
+                    if step.input.is_none() {
+                        step.input = prev.input.clone();
+                    }
+                    match (&mut step.subagent, &prev.subagent) {
+                        (None, Some(prev_sub)) => step.subagent = Some(prev_sub.clone()),
+                        (Some(cur_sub), Some(prev_sub)) => {
+                            if (cur_sub.role.is_empty() || cur_sub.role == "Subagent")
+                                && !prev_sub.role.is_empty()
+                                && prev_sub.role != "Subagent"
+                            {
+                                cur_sub.role = prev_sub.role.clone();
+                                step.summary = prev_sub.role.clone();
+                            }
+                            if cur_sub.full_prompt.is_none() {
+                                cur_sub.full_prompt = prev_sub.full_prompt.clone();
+                            }
+                            if cur_sub.prompt_preview.is_empty() {
+                                cur_sub.prompt_preview = prev_sub.prompt_preview.clone();
+                            }
+                            if cur_sub.conversation_id.is_none() {
+                                cur_sub.conversation_id = prev_sub.conversation_id.clone();
+                            }
+                            if cur_sub.entries.is_empty() && !prev_sub.entries.is_empty() {
+                                cur_sub.entries = prev_sub.entries.clone();
+                            }
+                            if cur_sub.child_steps.is_empty() && !prev_sub.child_steps.is_empty() {
+                                cur_sub.child_steps = prev_sub.child_steps.clone();
+                                cur_sub.tool_count = cur_sub.tool_count.max(prev_sub.tool_count);
+                            }
+                            if cur_sub.model_label.is_none() {
+                                cur_sub.model_id = prev_sub.model_id.clone();
+                                cur_sub.model_label = prev_sub.model_label.clone();
+                            }
+                        }
+                        _ => {}
                     }
                 } else if step.started_at.is_none() && step.status == ToolStepStatus::Running {
                     step.started_at = Some(now_rfc3339());
@@ -647,6 +699,9 @@ async fn execute_turn_task(
     if let Err(err) = runner_handle.await {
         final_error = Some(format!("Provider task failed: {err}"));
     }
+
+    // Final sync of any CLI subagent transcripts so saved messages retain complete subagent chats.
+    refresh_live_agy_subagents(&mut assistant_msg, &live_msg, &state, &thread_id);
 
     finalize_thought(
         &mut assistant_msg,
@@ -934,6 +989,110 @@ fn summarize_thought(raw: &str) -> String {
         return format!("{}…", truncated.trim_end());
     }
     collapsed
+}
+
+/// Poll local Antigravity CLI (`agy`) subagent transcripts so background subagent rows
+/// show real role names, live status, thinking, tool calls, and reports in real time.
+fn refresh_live_agy_subagents(
+    assistant_msg: &mut ChatMessage,
+    live_msg: &Arc<std::sync::Mutex<ChatMessage>>,
+    state: &AppState,
+    thread_id: &str,
+) {
+    let mut updated_steps: Vec<ToolStep> = Vec::new();
+    for step in &mut assistant_msg.tool_steps {
+        let Some(ref mut sub) = step.subagent else {
+            continue;
+        };
+        let mut changed = false;
+
+        // 1. If we don't yet have the child conversationId (or role is still generic "Subagent"),
+        //    inspect the tagged parentConversationId + stepIndex from the parent transcript.
+        if sub.conversation_id.is_none() || sub.role.is_empty() || sub.role == "Subagent" {
+            if let Some(raw_in) = step.input.as_deref() {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw_in) {
+                    if let (Some(parent_cid), Some(step_idx)) = (
+                        v.get("parentConversationId").and_then(|x| x.as_str()),
+                        v.get("stepIndex").and_then(|x| x.as_u64()),
+                    ) {
+                        if let Some(pinfo) = star_providers::subagent_transcript::read_agy_parent_subagent(
+                            parent_cid, step_idx,
+                        ) {
+                            if !pinfo.role.is_empty() && pinfo.role != sub.role {
+                                sub.role = pinfo.role.clone();
+                                step.summary = pinfo.role;
+                                changed = true;
+                            }
+                            if !pinfo.agent_type.is_empty() && pinfo.agent_type != sub.agent_type {
+                                sub.agent_type = pinfo.agent_type;
+                                changed = true;
+                            }
+                            if !pinfo.prompt.is_empty() && sub.full_prompt.is_none() {
+                                let preview: String = pinfo
+                                    .prompt
+                                    .split_whitespace()
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                                    .chars()
+                                    .take(180)
+                                    .collect();
+                                sub.prompt_preview = preview;
+                                sub.full_prompt = Some(pinfo.prompt.clone());
+                                if sub.entries.is_empty() {
+                                    sub.entries.push(star_protocol::SubagentChatEntry {
+                                        kind: "prompt".into(),
+                                        title: "Task".into(),
+                                        text: pinfo.prompt,
+                                        ..Default::default()
+                                    });
+                                }
+                                changed = true;
+                            }
+                            if pinfo.model.is_some() && sub.model_label.is_none() {
+                                sub.model_id = pinfo.model.clone();
+                                sub.model_label = pinfo.model;
+                                changed = true;
+                            }
+                            if pinfo.child_conversation_id.is_some()
+                                && sub.conversation_id != pinfo.child_conversation_id
+                            {
+                                sub.conversation_id = pinfo.child_conversation_id;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. If we have a child conversationId, parse its live `transcript.jsonl`.
+        if let Some(child_cid) = sub.conversation_id.clone() {
+            if let Some(parsed) =
+                star_providers::subagent_transcript::read_agy_child_transcript(&child_cid)
+            {
+                if star_providers::subagent_transcript::apply_transcript_to_step(step, &parsed) {
+                    changed = true;
+                }
+            }
+        }
+
+        if changed {
+            updated_steps.push(step.clone());
+        }
+    }
+
+    if !updated_steps.is_empty() {
+        if let Ok(mut live) = live_msg.lock() {
+            live.tool_steps = assistant_msg.tool_steps.clone();
+        }
+        for step in updated_steps {
+            state.broadcast(ServerEvent::ToolStepUpdated {
+                thread_id: thread_id.to_string(),
+                message_id: assistant_msg.id.clone(),
+                step,
+            });
+        }
+    }
 }
 
 fn promote_intermediate_text(

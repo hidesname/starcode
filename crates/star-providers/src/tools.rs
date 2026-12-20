@@ -7,7 +7,10 @@ use std::time::{Duration, Instant};
 
 use futures_util::future::join_all;
 use serde_json::{Value, json};
-use star_protocol::{PermissionMode, SubagentStepMeta, TodoItem, TodoStatus, ToolStep, ToolStepStatus, TurnMode};
+use star_protocol::{
+    PermissionMode, SubagentChatEntry, SubagentStepMeta, TodoItem, TodoStatus, ToolStep,
+    ToolStepStatus, TurnMode,
+};
 use tokio::io::AsyncReadExt;
 
 use crate::{AgentEvent, ProviderRunner, RunRequest, TurnCtx, truncate};
@@ -804,8 +807,24 @@ fn run_subagent_tool<'a>(
         model_label: Some(model_label),
         provider_id: Some(ctx.req.provider.id.clone()),
         prompt_preview,
+        full_prompt: Some(prompt.clone()),
+        conversation_id: None,
+        current_action: Some("Starting…".into()),
         tool_count: 0,
         child_steps: Vec::new(),
+        entries: if prompt.is_empty() {
+            Vec::new()
+        } else {
+            vec![SubagentChatEntry {
+                kind: "prompt".into(),
+                title: "Task".into(),
+                text: truncate(&prompt, 16_000),
+                timestamp: Some(started_at.clone()),
+                ..Default::default()
+            }]
+        },
+        input_tokens: None,
+        output_tokens: None,
     };
     let input = Some(serde_json::to_string(&redact_tool_args(args)).unwrap_or_default());
 
@@ -873,47 +892,171 @@ fn run_subagent_tool<'a>(
     let mut final_text = String::new();
     let mut child_err: Option<String> = None;
     let mut seen_steps: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut tool_entry_idx: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut active_thinking_idx: Option<usize> = None;
+    let mut active_msg_idx: Option<usize> = None;
+    let mut last_live_emit = Instant::now();
 
     while let Some(ev) = child_rx.recv().await {
         match ev {
-            AgentEvent::TextDelta(t) => final_text.push_str(&t),
+            AgentEvent::TextDelta(t) => {
+                if t.is_empty() {
+                    continue;
+                }
+                active_thinking_idx = None;
+                final_text.push_str(&t);
+                if let Some(idx) = active_msg_idx {
+                    if let Some(e) = meta.entries.get_mut(idx) {
+                        e.text.push_str(&t);
+                    }
+                } else {
+                    let idx = meta.entries.len();
+                    meta.entries.push(SubagentChatEntry {
+                        kind: "message".into(),
+                        title: "Assistant".into(),
+                        text: t,
+                        status: Some("running".into()),
+                        timestamp: Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+                        ..Default::default()
+                    });
+                    active_msg_idx = Some(idx);
+                }
+                meta.current_action = Some("Writing response…".into());
+                if last_live_emit.elapsed().as_millis() >= 220 {
+                    last_live_emit = Instant::now();
+                    emit_step(ctx, call_id, SPAWN_SUBAGENT, &role, input.clone(), None, Some(started_at.clone()), None, Some(meta.clone()));
+                }
+            }
+            AgentEvent::ReasoningDelta(t) => {
+                if t.is_empty() {
+                    continue;
+                }
+                active_msg_idx = None;
+                if let Some(idx) = active_thinking_idx {
+                    if let Some(e) = meta.entries.get_mut(idx) {
+                        if e.text.len() < 16_000 {
+                            e.text.push_str(&t);
+                        }
+                    }
+                } else {
+                    let idx = meta.entries.len();
+                    meta.entries.push(SubagentChatEntry {
+                        kind: "thinking".into(),
+                        title: "Thinking".into(),
+                        text: t,
+                        timestamp: Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+                        ..Default::default()
+                    });
+                    active_thinking_idx = Some(idx);
+                }
+                meta.current_action = Some("Thinking…".into());
+                if last_live_emit.elapsed().as_millis() >= 280 {
+                    last_live_emit = Instant::now();
+                    emit_step(ctx, call_id, SPAWN_SUBAGENT, &role, input.clone(), None, Some(started_at.clone()), None, Some(meta.clone()));
+                }
+            }
             AgentEvent::StepBoundary => {
+                if let Some(idx) = active_msg_idx.take() {
+                    if let Some(e) = meta.entries.get_mut(idx) {
+                        e.status = Some("completed".into());
+                    }
+                }
+                active_thinking_idx = None;
                 if !final_text.is_empty() && !final_text.ends_with('\n') {
                     final_text.push_str("\n\n");
                 }
             }
             AgentEvent::ToolStep(st) => {
+                active_thinking_idx = None;
+                if let Some(idx) = active_msg_idx.take() {
+                    if let Some(e) = meta.entries.get_mut(idx) {
+                        e.status = Some("completed".into());
+                    }
+                }
+                let line = if st.summary.trim().is_empty() {
+                    st.name.clone()
+                } else {
+                    truncate(st.summary.trim(), 120)
+                };
                 if seen_steps.insert(st.id.clone()) {
                     meta.tool_count += 1;
-                    let line = if st.summary.trim().is_empty() {
-                        st.name.clone()
-                    } else {
-                        truncate(st.summary.trim(), 120)
-                    };
-                    if meta.child_steps.len() < 24 {
-                        meta.child_steps.push(line);
+                    if meta.child_steps.len() < 32 {
+                        meta.child_steps.push(line.clone());
                     }
-                    emit_step(
-                        ctx,
-                        call_id,
-                        SPAWN_SUBAGENT,
-                        &role,
-                        input.clone(),
-                        None,
-                        Some(started_at.clone()),
-                        None,
-                        Some(meta.clone()),
-                    );
+                }
+                let status_str = match st.status {
+                    ToolStepStatus::Running => "running",
+                    ToolStepStatus::Completed => "completed",
+                    ToolStepStatus::Failed => "failed",
+                };
+                if st.status == ToolStepStatus::Running {
+                    meta.current_action = Some(format!("{}: {}", st.name, truncate(&line, 72)));
+                }
+                if let Some(&idx) = tool_entry_idx.get(&st.id) {
+                    if let Some(e) = meta.entries.get_mut(idx) {
+                        e.status = Some(status_str.into());
+                        if st.input.is_some() {
+                            e.input = st.input;
+                        }
+                        if st.output.is_some() {
+                            e.output = st.output.map(|o| truncate(&o, 12_000));
+                        }
+                    }
+                } else {
+                    let idx = meta.entries.len();
+                    tool_entry_idx.insert(st.id.clone(), idx);
+                    meta.entries.push(SubagentChatEntry {
+                        kind: "tool".into(),
+                        title: st.name,
+                        text: line,
+                        status: Some(status_str.into()),
+                        input: st.input.map(|s| truncate(&s, 4000)),
+                        output: st.output.map(|o| truncate(&o, 12_000)),
+                        timestamp: st.started_at,
+                    });
+                }
+                last_live_emit = Instant::now();
+                emit_step(
+                    ctx,
+                    call_id,
+                    SPAWN_SUBAGENT,
+                    &role,
+                    input.clone(),
+                    None,
+                    Some(started_at.clone()),
+                    None,
+                    Some(meta.clone()),
+                );
+            }
+            AgentEvent::Usage { input_tokens, output_tokens, .. } => {
+                if input_tokens.is_some() {
+                    meta.input_tokens = input_tokens;
+                }
+                if output_tokens.is_some() {
+                    meta.output_tokens = output_tokens;
                 }
             }
-            AgentEvent::Error(e) => child_err = Some(e),
+            AgentEvent::Error(e) => {
+                meta.entries.push(SubagentChatEntry {
+                    kind: "error".into(),
+                    title: "Error".into(),
+                    text: e.clone(),
+                    status: Some("failed".into()),
+                    ..Default::default()
+                });
+                child_err = Some(e);
+            }
             AgentEvent::Done => break,
-            AgentEvent::ReasoningDelta(_)
-            | AgentEvent::ApprovalNeeded(_)
-            | AgentEvent::Usage { .. }
-            | AgentEvent::TodosUpdated(_) => {}
+            AgentEvent::ApprovalNeeded(_) | AgentEvent::TodosUpdated(_) => {}
         }
     }
+
+    if let Some(idx) = active_msg_idx {
+        if let Some(e) = meta.entries.get_mut(idx) {
+            e.status = Some("completed".into());
+        }
+    }
+    meta.current_action = None;
 
     if let Err(join_err) = child_handle.await {
         child_err.get_or_insert_with(|| format!("Subagent task panicked: {join_err}"));

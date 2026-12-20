@@ -8,6 +8,7 @@ import { api } from '../core/api.js'
 import { renderMarkdown } from '../core/markdown.js'
 import { icon, esc, el, frame, copyText, fmtNum, fmtTime, fmtClock, fmtTps } from '../core/util.js'
 import { modelLogoHtml } from '../lib/modelLogos.js'
+import { openSubagentModal, renderSubagentEntriesHtml } from './modals/subagentModal.js'
 
 function fmtElapsed(ms) {
   const secs = Math.max(0, Math.floor(ms / 1000))
@@ -314,7 +315,7 @@ export function mountChat({ main, scroller, column, heroSub }) {
   }
 
   function renderSubagentRow(s, m, entry, streaming) {
-    const sub = s.subagent || { role: s.summary || 'Subagent', agentType: 'research', toolCount: 0, childSteps: [] }
+    const sub = s.subagent || { role: s.summary || 'Subagent', agentType: 'research', toolCount: 0, childSteps: [], entries: [] }
     const prov = sub.providerId ? providerById(sub.providerId) : null
     const modelId = sub.modelId || m.modelLabel || ''
     const modelLbl = sub.modelLabel || m.modelLabel || 'Subagent'
@@ -324,8 +325,12 @@ export function mountChat({ main, scroller, column, heroSub }) {
     const isOpen = s.id === entry.openStep
     const dur = fmtStepDur(s)
     const stepCount = sub.toolCount > 0 ? `<span class="sub-steps-n">${sub.toolCount} step${sub.toolCount === 1 ? '' : 's'}</span>` : ''
+    const liveAction = running && sub.currentAction
+      ? `<span class="sub-live-act truncate">${esc(sub.currentAction)}</span>`
+      : ''
 
     const rightBits = []
+    rightBits.push(`<button type="button" class="sub-chat-btn" data-open-sub-chat="${esc(s.id)}" title="Open subagent chat">${icon('message', 'ti-xs')}<span>Chat</span></button>`)
     if (dur) {
       const liveAttr = running && s.startedAt ? ` data-step-elapsed="${esc(s.startedAt)}"` : ''
       rightBits.push(`<span class="work-dur num"${liveAttr}>${esc(dur)}</span>`)
@@ -341,28 +346,37 @@ export function mountChat({ main, scroller, column, heroSub }) {
     let detail = ''
     if (isOpen) {
       const modeLbl = sub.agentType === 'worker' ? 'Worker (workspace tools)' : 'Research (read-only)'
-      const childList = Array.isArray(sub.childSteps) && sub.childSteps.length
-        ? `<div class="sub-child-list">${sub.childSteps.map((line) => `<div class="sub-child-row"><span class="work-dot" aria-hidden="true"></span><span class="truncate">${esc(line)}</span></div>`).join('')}</div>`
+      const tokText = (sub.inputTokens != null || sub.outputTokens != null)
+        ? `${fmtNum(sub.inputTokens || 0)} in · ${fmtNum(sub.outputTokens || 0)} out`
         : ''
+      const inlineChat = renderSubagentEntriesHtml(sub.entries, {
+        prompt: sub.fullPrompt || sub.promptPreview,
+        childSteps: sub.childSteps,
+        output: s.output,
+        running,
+      })
       detail = `<div class="sub-detail">
-        <div class="sub-detail-meta">
-          <span class="sub-detail-pill">${esc(modeLbl)}</span>
-          ${modelLbl ? `<span class="sub-detail-pill">${esc(modelLbl)}</span>` : ''}
-          ${dur ? `<span class="sub-detail-pill num">${esc(dur)}</span>` : ''}
+        <div class="sub-detail-head">
+          <div class="sub-detail-meta">
+            <span class="sub-detail-pill">${esc(modeLbl)}</span>
+            ${modelLbl ? `<span class="sub-detail-pill">${esc(modelLbl)}</span>` : ''}
+            ${dur ? `<span class="sub-detail-pill num">${esc(dur)}</span>` : ''}
+            ${tokText ? `<span class="sub-detail-pill num">${esc(tokText)}</span>` : ''}
+          </div>
+          <button type="button" class="btn sm btn-ghost sub-expand-btn" data-open-sub-chat="${esc(s.id)}">${icon('message', 'ti-xs')}<span>Full chat</span></button>
         </div>
-        ${sub.promptPreview ? `<div class="sub-detail-k">Task</div><div class="sub-detail-prompt">${esc(sub.promptPreview)}</div>` : ''}
-        ${childList ? `<div class="sub-detail-k">Activity (${sub.childSteps.length})</div>${childList}` : ''}
-        ${s.output ? `<div class="sub-detail-k">Report</div><div class="sub-detail-out prose">${renderMarkdown(s.output)}</div>` : (running ? `<div class="sub-detail-k muted">Working in isolated context…</div>` : '')}
+        <div class="sub-inline-chat">${inlineChat}</div>
       </div>`
     }
 
-    return `<div class="work-item is-subagent${running ? ' is-running' : ''}${failed ? ' is-failed' : ''}${isOpen ? ' open' : ''}" data-step="${esc(s.id)}" role="button" tabindex="0" title="Inspect subagent">
+    return `<div class="work-item is-subagent${running ? ' is-running' : ''}${failed ? ' is-failed' : ''}${isOpen ? ' open' : ''}" data-step="${esc(s.id)}" role="button" tabindex="0" title="Click to preview subagent chat">
       <span class="sub-avatar">
         ${modelLogoHtml(modelId, modelLbl, prov, 'brand-logo-sm')}
         <span class="sub-monogram" aria-hidden="true">${esc(mono)}</span>
       </span>
       <span class="sub-role truncate">${esc(sub.role || 'Subagent')}</span>
       ${stepCount}
+      ${liveAction}
       <span class="grow"></span>
       <span class="work-item-right">${rightBits.join('')}</span>
     </div>${detail}`
@@ -724,6 +738,17 @@ export function mountChat({ main, scroller, column, heroSub }) {
       const card = ap.closest('.approval')
       card.querySelectorAll('button').forEach((b) => { b.disabled = true })
       await decide(ap.dataset.approve || ap.dataset.decline, !!ap.dataset.approve)
+      return
+    }
+    const openSubBtn = e.target.closest('[data-open-sub-chat]')
+    if (openSubBtn) {
+      e.stopPropagation()
+      const mid = openSubBtn.closest('[data-mid]')?.dataset.mid
+      const m = mid ? findMsg(mid) : null
+      const stepObj = m?.toolSteps?.find((x) => x.id === openSubBtn.dataset.openSubChat)
+      if (m && stepObj) {
+        openSubagentModal({ messageId: m.id, stepId: stepObj.id, initialStep: stepObj, modelFallback: m.modelLabel || '' })
+      }
       return
     }
     const step = e.target.closest('[data-step]')

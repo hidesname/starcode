@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 use star_protocol::{
-    MessageRole, PermissionMode, ProviderKind, SubagentStepMeta, ToolStep, ToolStepStatus,
+    MessageRole, PermissionMode, ProviderKind, SubagentChatEntry, SubagentStepMeta, ToolStep,
+    ToolStepStatus,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -402,9 +403,20 @@ fn detect_cli_subagent(name: &str, input: Option<&str>, summary: &str) -> Option
     let agent_type = pick(&["TypeName", "typeName", "subagent_type", "mode", "agent_type"])
         .unwrap_or_else(|| "research".into());
     let model = pick(&["Model", "model", "model_id", "modelId"]);
-    let prompt_preview = pick(&["Prompt", "prompt", "task", "instructions"])
+    let full_prompt = pick(&["Prompt", "prompt", "task", "instructions"]);
+    let prompt_preview = full_prompt
+        .as_deref()
         .map(|p| truncate(&p.split_whitespace().collect::<Vec<_>>().join(" "), 180))
         .unwrap_or_default();
+    let mut entries = Vec::new();
+    if let Some(ref p) = full_prompt {
+        entries.push(SubagentChatEntry {
+            kind: "prompt".into(),
+            title: "Task".into(),
+            text: truncate(p, 16_000),
+            ..Default::default()
+        });
+    }
     Some(SubagentStepMeta {
         role,
         agent_type,
@@ -412,8 +424,14 @@ fn detect_cli_subagent(name: &str, input: Option<&str>, summary: &str) -> Option
         model_label: model,
         provider_id: None,
         prompt_preview,
+        full_prompt,
+        conversation_id: None,
+        current_action: None,
         tool_count: 0,
         child_steps: Vec::new(),
+        entries,
+        input_tokens: None,
+        output_tokens: None,
     })
 }
 
@@ -1169,6 +1187,7 @@ pub(crate) async fn run_opencode(ctx: &TurnCtx) -> Result<()> {
 #[derive(Default)]
 pub struct AntigravityParser {
     tools: HashMap<String, (String, String, String)>,
+    conversation_id: Option<String>,
     emitted_text: bool,
     last_text_step: Option<u64>,
 }
@@ -1189,6 +1208,16 @@ impl LineParser for AntigravityParser {
             .and_then(Value::as_str)
             .unwrap_or("");
         match ev {
+            "init" => {
+                let cid = v
+                    .get("conversation_id")
+                    .or_else(|| v.pointer("/init/conversation_id"))
+                    .and_then(Value::as_str)
+                    .filter(|s| crate::subagent_transcript::is_valid_conversation_id(s));
+                if let Some(c) = cid {
+                    self.conversation_id = Some(c.to_string());
+                }
+            }
             "step_update" => {
                 let u = v.get("step_update").unwrap_or(&v);
                 let step_index = u.get("step_index").and_then(Value::as_u64);
@@ -1258,14 +1287,70 @@ impl LineParser for AntigravityParser {
                         .map(value_text)
                         .filter(|s| !s.is_empty());
                     self.tools.insert(id.clone(), (name.clone(), summary.clone(), input_s.clone()));
-                    out.push(step(
+                    let mut ev_step = step(
                         &id,
                         &name,
                         &summary,
                         Some(input_s).filter(|s| !s.is_empty()),
                         output,
                         status,
-                    ));
+                    );
+                    if let AgentEvent::ToolStep(ref mut ts) = ev_step {
+                        if ts.subagent.is_some() {
+                            if let (Some(parent_cid), Some(s_idx)) = (self.conversation_id.as_deref(), step_index) {
+                                // Tag parent conversation & step_index so the orchestrator can also
+                                // poll/enrich asynchronously if `agy` flushes the transcript a moment later.
+                                if ts.input.is_none() {
+                                    ts.input = Some(
+                                        json!({
+                                            "parentConversationId": parent_cid,
+                                            "stepIndex": s_idx
+                                        })
+                                        .to_string(),
+                                    );
+                                }
+                                if let Some(pinfo) = crate::subagent_transcript::read_agy_parent_subagent(parent_cid, s_idx) {
+                                    ts.summary = pinfo.role.clone();
+                                    if let Some(ref mut sub) = ts.subagent {
+                                        sub.role = pinfo.role;
+                                        sub.agent_type = pinfo.agent_type;
+                                        if !pinfo.prompt.is_empty() {
+                                            sub.prompt_preview = truncate(
+                                                &pinfo.prompt.split_whitespace().collect::<Vec<_>>().join(" "),
+                                                180,
+                                            );
+                                            sub.full_prompt = Some(pinfo.prompt.clone());
+                                            if sub.entries.is_empty() {
+                                                sub.entries.push(SubagentChatEntry {
+                                                    kind: "prompt".into(),
+                                                    title: "Task".into(),
+                                                    text: truncate(&pinfo.prompt, 16_000),
+                                                    ..Default::default()
+                                                });
+                                            }
+                                        }
+                                        if pinfo.model.is_some() {
+                                            sub.model_id = pinfo.model.clone();
+                                            sub.model_label = pinfo.model;
+                                        }
+                                        sub.conversation_id = pinfo.child_conversation_id.clone();
+                                    }
+                                    if let Some(ref child_cid) = pinfo.child_conversation_id {
+                                        if let Some(parsed) = crate::subagent_transcript::read_agy_child_transcript(child_cid) {
+                                            crate::subagent_transcript::apply_transcript_to_step(ts, &parsed);
+                                        } else {
+                                            // Async subagent just launched; keep row visibly running until its transcript finishes.
+                                            ts.status = ToolStepStatus::Running;
+                                            if let Some(ref mut sub) = ts.subagent {
+                                                sub.current_action = Some("Starting…".into());
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    out.push(ev_step);
                 }
             }
             "result" => {

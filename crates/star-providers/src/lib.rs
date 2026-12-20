@@ -41,6 +41,7 @@ mod probe;
 pub mod search;
 pub mod sse;
 pub mod stuck_detector;
+pub mod subagent_transcript;
 pub mod tools;
 
 pub use auth::{
