@@ -2,13 +2,14 @@ use crate::auth_manager::AuthFlowManager;
 use async_trait::async_trait;
 use star_protocol::{
     ApprovalId, ApprovalRequest, ApprovalState, AuthMethodKind, BillingSource, BootstrapSnapshot,
-    ChatMessage, ProviderAccountView, ProviderAuthState, ProviderId, ProviderView, ServerEvent,
-    ThreadId, ThreadStatus,
+    ChatMessage, ProviderAccountView, ProviderAuthState, ProviderId, ProviderView,
+    QueuedMessageView, SendMessageRequest, ServerEvent, ThreadId, ThreadStatus, TodoItem,
 };
 use star_providers::auth::oauth::{is_token_expired, needs_token_refresh, refresh_oauth_token};
 use star_providers::auth::registry::is_github_models;
 use star_providers::{
-    ApprovalGate, ProviderAuthInfo, ProviderRunner, SshMcpEndpoint, supports_cli_auth,
+    ApprovalGate, McpClientPool, ProviderAuthInfo, ProviderRunner, SshMcpEndpoint,
+    supports_cli_auth,
 };
 use star_store::StarStore;
 use star_workspace::TelemetryMonitor;
@@ -20,14 +21,36 @@ use tokio::sync::{broadcast, oneshot, watch};
 
 static LOGIN_SEQ: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Clone, Debug)]
+pub struct QueuedTurn {
+    pub id: String,
+    pub req: SendMessageRequest,
+    pub created_at: String,
+}
+
+impl QueuedTurn {
+    pub fn to_view(&self) -> QueuedMessageView {
+        QueuedMessageView {
+            id: self.id.clone(),
+            text: self.req.text.clone(),
+            turn_mode: self.req.turn_mode.clone(),
+            attachments_count: self.req.attachments.len(),
+            created_at: self.created_at.clone(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub store: Arc<StarStore>,
     pub runner: ProviderRunner,
     pub telemetry: TelemetryMonitor,
+    pub mcp_pool: Arc<McpClientPool>,
     pub events_tx: broadcast::Sender<ServerEvent>,
     pub active_runs: Arc<Mutex<HashMap<ThreadId, watch::Sender<bool>>>>,
     pub live_messages: Arc<Mutex<HashMap<ThreadId, Arc<Mutex<ChatMessage>>>>>,
+    pub thread_todos: Arc<Mutex<HashMap<ThreadId, Vec<TodoItem>>>>,
+    pub queued_turns: Arc<Mutex<HashMap<ThreadId, Vec<QueuedTurn>>>>,
     pub pending_approvals: Arc<Mutex<HashMap<ApprovalId, oneshot::Sender<bool>>>>,
     pub provider_auth: Arc<Mutex<HashMap<ProviderId, ProviderAuthInfo>>>,
     pub provider_quotas: Arc<Mutex<HashMap<ProviderId, u8>>>,
@@ -69,13 +92,18 @@ impl AppState {
     pub fn with_data_dir(store: Arc<StarStore>, web_dir: PathBuf, data_dir: PathBuf) -> Self {
         let (events_tx, _) = broadcast::channel(512);
         let mcp_token = load_or_create_mcp_token(&data_dir);
+        let runner = ProviderRunner::new();
+        let mcp_pool = Arc::new(McpClientPool::new(runner.http_client().clone()));
         Self {
             store,
-            runner: ProviderRunner::new(),
+            runner,
             telemetry: TelemetryMonitor::new(),
+            mcp_pool,
             events_tx,
             active_runs: Arc::new(Mutex::new(HashMap::new())),
             live_messages: Arc::new(Mutex::new(HashMap::new())),
+            thread_todos: Arc::new(Mutex::new(HashMap::new())),
+            queued_turns: Arc::new(Mutex::new(HashMap::new())),
             pending_approvals: Arc::new(Mutex::new(HashMap::new())),
             provider_auth: Arc::new(Mutex::new(HashMap::new())),
             provider_quotas: Arc::new(Mutex::new(HashMap::new())),
@@ -86,6 +114,112 @@ impl AppState {
             web_dir,
             data_dir,
         }
+    }
+
+    pub fn get_thread_todos(&self, thread_id: &str) -> Vec<TodoItem> {
+        self.thread_todos
+            .lock()
+            .ok()
+            .and_then(|m| m.get(thread_id).cloned())
+            .unwrap_or_default()
+    }
+
+    pub fn set_thread_todos(&self, thread_id: &str, todos: Vec<TodoItem>) {
+        if let Ok(mut map) = self.thread_todos.lock() {
+            map.insert(thread_id.to_string(), todos.clone());
+        }
+        self.broadcast(ServerEvent::TodosUpdated {
+            thread_id: thread_id.to_string(),
+            todos,
+        });
+    }
+
+    pub fn list_queued_views(&self, thread_id: &str) -> Vec<QueuedMessageView> {
+        self.queued_turns
+            .lock()
+            .ok()
+            .and_then(|m| m.get(thread_id).map(|v| v.iter().map(QueuedTurn::to_view).collect()))
+            .unwrap_or_default()
+    }
+
+    pub fn enqueue_turn(&self, thread_id: &str, req: SendMessageRequest) -> QueuedMessageView {
+        let item = QueuedTurn {
+            id: star_store::new_id(),
+            req,
+            created_at: star_store::now_rfc3339(),
+        };
+        let view = item.to_view();
+        let all_views = if let Ok(mut map) = self.queued_turns.lock() {
+            let q = map.entry(thread_id.to_string()).or_default();
+            q.push(item);
+            q.iter().map(QueuedTurn::to_view).collect()
+        } else {
+            vec![view.clone()]
+        };
+        self.broadcast(ServerEvent::QueueUpdated {
+            thread_id: thread_id.to_string(),
+            queued: all_views,
+        });
+        view
+    }
+
+    pub fn pop_next_queued_turn(&self, thread_id: &str) -> Option<QueuedTurn> {
+        let (popped, remaining) = {
+            let mut map = self.queued_turns.lock().ok()?;
+            let q = map.get_mut(thread_id)?;
+            if q.is_empty() {
+                return None;
+            }
+            let first = q.remove(0);
+            let views: Vec<QueuedMessageView> = q.iter().map(QueuedTurn::to_view).collect();
+            if q.is_empty() {
+                map.remove(thread_id);
+            }
+            (first, views)
+        };
+        self.broadcast(ServerEvent::QueueUpdated {
+            thread_id: thread_id.to_string(),
+            queued: remaining,
+        });
+        Some(popped)
+    }
+
+    pub fn remove_queued_turn(&self, thread_id: &str, queue_id: &str) -> bool {
+        let (removed, remaining) = {
+            let Ok(mut map) = self.queued_turns.lock() else {
+                return false;
+            };
+            let Some(q) = map.get_mut(thread_id) else {
+                return false;
+            };
+            let before = q.len();
+            q.retain(|item| item.id != queue_id);
+            let removed = q.len() < before;
+            let views: Vec<QueuedMessageView> = q.iter().map(QueuedTurn::to_view).collect();
+            if q.is_empty() {
+                map.remove(thread_id);
+            }
+            (removed, views)
+        };
+        if removed {
+            self.broadcast(ServerEvent::QueueUpdated {
+                thread_id: thread_id.to_string(),
+                queued: remaining,
+            });
+        }
+        removed
+    }
+
+    pub async fn sync_mcp_connectors(&self) {
+        let mut all = self.store.list_connectors().unwrap_or_default();
+        let ext = tokio::task::spawn_blocking(star_workspace::discover_external_connectors)
+            .await
+            .unwrap_or_default();
+        all.extend(ext);
+        // Never self-connect to Star Code's own loopback `star-ssh` endpoint
+        let self_url = self.ssh_mcp_endpoint().url;
+        all.retain(|c| c.url.as_deref() != Some(self_url.as_str()) && c.name != "star-ssh");
+        self.mcp_pool.sync_connectors(&all).await;
     }
 
     pub fn ssh_mcp_endpoint(&self) -> SshMcpEndpoint {
@@ -357,6 +491,7 @@ impl AppState {
             providers: self.provider_views()?,
             settings: self.store.get_settings()?,
             ssh_hosts: self.store.list_ssh_host_views()?,
+            trusted_workspaces: self.store.list_trusted_workspaces()?,
         })
     }
 
@@ -591,6 +726,10 @@ mod tests {
             cost_usd: None,
             duration_ms: None,
             tokens_per_sec: None,
+            attachments: vec![],
+            parent_id: None,
+            turn_mode: star_protocol::TurnMode::Normal,
+            is_compaction: false,
             created_at: String::new(),
         }));
         let msg_b = Arc::new(Mutex::new(ChatMessage {
@@ -608,6 +747,10 @@ mod tests {
             cost_usd: None,
             duration_ms: None,
             tokens_per_sec: None,
+            attachments: vec![],
+            parent_id: None,
+            turn_mode: star_protocol::TurnMode::Normal,
+            is_compaction: false,
             created_at: String::new(),
         }));
 

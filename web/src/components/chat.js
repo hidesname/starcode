@@ -2,8 +2,9 @@
 // active thread: user bubbles, T3-style live working banner & collapsed
 // activity log, unboxed AI prose, code blocks with copy, inline approvals.
 
-import { state, on, activeSummary, contextProject, contextCwd, providerById } from '../store.js'
-import { decide } from '../actions.js'
+import { state, on, activeSummary, contextProject, contextCwd, providerById, isWorkspaceTrusted } from '../store.js'
+import { decide, send, forkThread, setWorkspaceTrusted } from '../actions.js'
+import { api } from '../api.js'
 import { renderMarkdown } from '../markdown.js'
 import { icon, esc, el, frame, copyText, fmtNum, fmtTime, fmtClock, fmtTps } from '../util.js'
 import { modelLogoHtml } from '../modelLogos.js'
@@ -69,6 +70,22 @@ function toolMeta(step) {
     ic = 'edit'
     verb = running ? 'Writing remote' : 'Wrote remote'
     rawSum = rawSum.replace(/^SSH write\s+/i, '')
+  } else if (n === 'ssh_edit_file') {
+    ic = 'edit'
+    verb = running ? 'Editing remote' : 'Edited remote'
+    rawSum = rawSum.replace(/^Edit\s+/i, '')
+  } else if (n === 'apply_patch') {
+    ic = 'edit'
+    verb = running ? 'Applying patch' : 'Applied patch'
+  } else if (n === 'load_skill') {
+    ic = 'sparkles'
+    verb = running ? 'Loading skill' : 'Loaded skill'
+  } else if (n === 'update_todo_list') {
+    ic = 'circle-check'
+    verb = running ? 'Updating checklist' : 'Updated checklist'
+  } else if (n === 'mcp_search_tools' || n === 'mcp_call_tool' || rawName.startsWith('mcp__')) {
+    ic = 'cpu'
+    verb = running ? 'Running MCP' : 'Ran MCP'
   } else if (/^read|read_file|view/.test(n)) { ic = 'file-text'; verb = running ? 'Reading' : 'Read' }
   else if (/^write|write_file|edit|replace|patch/.test(n)) { ic = 'edit'; verb = running ? 'Editing' : 'Edited' }
   else if (/glob|grep|search|find|websearch/.test(n)) { ic = 'search'; verb = running ? 'Searching' : 'Searched' }
@@ -135,7 +152,45 @@ export function mountChat({ main, scroller, column, heroSub }) {
   const entries = new Map()
   let orphanBox = null
   let errorBox = null
+  let trustBanner = null
+  let trustSeq = 0
   let workTimer = null
+
+  async function refreshTrustBanner() {
+    const mySeq = ++trustSeq
+    const cwd = contextCwd()
+    if (!cwd || state.route.type !== 'thread' || isWorkspaceTrusted(cwd)) {
+      if (trustBanner) { trustBanner.remove(); trustBanner = null }
+      return
+    }
+    try {
+      const info = await api.workspaceTrust(cwd)
+      if (mySeq !== trustSeq) return
+      const hasRules = (info?.ruleFiles?.length || 0) > 0 || (info?.skillCount || 0) > 0
+      if (!info || info.trusted || !hasRules) {
+        if (trustBanner) { trustBanner.remove(); trustBanner = null }
+        return
+      }
+      const names = (info.ruleFiles || []).slice(0, 3).join(', ')
+      const extra = (info.ruleFiles?.length || 0) > 3 ? ` +${info.ruleFiles.length - 3} more` : ''
+      const skBit = info.skillCount ? ` · ${info.skillCount} project skill${info.skillCount === 1 ? '' : 's'}` : ''
+      const label = names ? `${names}${extra}${skBit}` : `${info.skillCount} project skill${info.skillCount === 1 ? '' : 's'}`
+      if (!trustBanner) {
+        trustBanner = el(`<div class="trust-banner" role="region" aria-label="Workspace trust"></div>`)
+      }
+      trustBanner.innerHTML = `
+        ${icon('shield-lock', 'ti-sm')}
+        <div class="grow min-w-0">
+          <div class="trust-title">Project rules detected <span class="muted">(${esc(label)})</span></div>
+          <div class="trust-sub">Trust this workspace to load repository instructions and project skills automatically.</div>
+        </div>
+        <button type="button" class="btn sm btn-light" data-trust-path="${esc(cwd)}">Trust workspace</button>
+      `
+      if (column.firstChild !== trustBanner) column.prepend(trustBanner)
+    } catch {
+      if (mySeq === trustSeq && trustBanner) { trustBanner.remove(); trustBanner = null }
+    }
+  }
 
   // ───── helpers ─────
   const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140
@@ -198,15 +253,35 @@ export function mountChat({ main, scroller, column, heroSub }) {
 
   // ───── renderers ─────
   function userEl(m) {
+    const imgs = (m.attachments || []).filter((a) => a && a.kind === 'image' && a.dataBase64)
+    const imgsHtml = imgs.length
+      ? `<div class="bubble-images">${imgs.map((img) => {
+          const src = `data:${img.mimeType || 'image/png'};base64,${img.dataBase64}`
+          return `<a class="bubble-img-thumb" href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="${esc(img.name || 'Attachment')}" /></a>`
+        }).join('')}</div>`
+      : ''
+    const planTag = m.turnMode === 'plan' ? `<span class="bubble-mode-pill">Plan</span>` : ''
     const node = el(`<div class="turn turn-user" data-mid="${esc(m.id)}">
-      <div class="bubble"></div>
+      <div class="bubble">${planTag}${imgsHtml}<div class="bubble-text"></div></div>
       <div class="turn-tools"><button type="button" class="icon-btn xs" data-copy-msg title="Copy" aria-label="Copy message">${icon('copy')}</button></div>
     </div>`)
-    node.querySelector('.bubble').textContent = m.text
+    const textSlot = node.querySelector('.bubble-text')
+    if (m.text) textSlot.textContent = m.text
+    else textSlot.remove()
     return node
   }
 
   function systemEl(m) {
+    if (m.isCompaction) {
+      const title = m.modelLabel || 'Context compacted'
+      const node = el(`<div class="turn turn-compact" data-mid="${esc(m.id)}">
+        <details class="compact-divider">
+          <summary>${icon('history', 'ti-xs')}<span>${esc(title)}</span>${WORK_CHEV}</summary>
+          <div class="compact-body prose">${renderMarkdown(m.text || '')}</div>
+        </details>
+      </div>`)
+      return node
+    }
     const node = el(`<div class="turn" data-mid="${esc(m.id)}"><div class="run-error" style="color:var(--text-muted)">${icon('info-circle')}<span></span></div></div>`)
     node.querySelector('span').textContent = m.text
     return node
@@ -397,7 +472,13 @@ export function mountChat({ main, scroller, column, heroSub }) {
   function paintText(m, entry) {
     const streaming = isStreaming(m)
     const html = renderMarkdown(m.text || '')
-    entry.slots.text.innerHTML = html + (streaming && m.text ? '<span class="caret" aria-hidden="true"></span>' : '')
+    const planBanner = m.turnMode === 'plan' && !streaming && m.text
+      ? `<div class="plan-exec-bar">
+          <span class="plan-pill">${icon('layout-dashboard', 'ti-xs')}<span>Plan Mode (read-only)</span></span>
+          <button type="button" class="btn sm btn-light" data-approve-plan="${esc(m.id)}">${icon('play', 'ti-xs')}<span>Approve &amp; execute</span></button>
+        </div>`
+      : ''
+    entry.slots.text.innerHTML = html + (streaming && m.text ? '<span class="caret" aria-hidden="true"></span>' : '') + planBanner
     if (streaming && m.text) {
       const caret = entry.slots.text.querySelector(':scope > .caret')
       const last = entry.slots.text.lastElementChild?.previousElementSibling
@@ -408,8 +489,9 @@ export function mountChat({ main, scroller, column, heroSub }) {
   function paintMeta(m, entry) {
     if (isStreaming(m) || !m.text) { entry.slots.meta.innerHTML = ''; return }
     const copyBtn = `<button type="button" class="icon-btn xs" data-copy-msg title="Copy response" aria-label="Copy response">${icon('copy')}</button>`
+    const forkBtn = `<button type="button" class="icon-btn xs" data-fork-msg="${esc(m.id)}" title="Fork thread from here" aria-label="Fork thread from here">${icon('git-branch')}</button>`
     if (state.settings?.showMessageMeta === false) {
-      entry.slots.meta.innerHTML = copyBtn
+      entry.slots.meta.innerHTML = copyBtn + forkBtn
       return
     }
     const bits = []
@@ -425,7 +507,7 @@ export function mountChat({ main, scroller, column, heroSub }) {
     if (state.settings?.showTimestamps !== false) {
       bits.push(`<span class="num" title="${esc(fmtTime(m.createdAt))}">${esc(fmtClock(m.createdAt))}</span>`)
     }
-    entry.slots.meta.innerHTML = copyBtn + bits.join('<span class="dot-sep"></span>')
+    entry.slots.meta.innerHTML = copyBtn + forkBtn + bits.join('<span class="dot-sep"></span>')
   }
 
   function approvalHtml(a) {
@@ -501,6 +583,7 @@ export function mountChat({ main, scroller, column, heroSub }) {
     entries.clear()
     orphanBox = null
     errorBox = null
+    trustBanner = null
     column.innerHTML = ''
     if (!isThread) { syncWorkTimer(); return }
     if (!state.detail) {
@@ -519,6 +602,7 @@ export function mountChat({ main, scroller, column, heroSub }) {
     paintError()
     markLast()
     syncWorkTimer()
+    refreshTrustBanner()
     requestAnimationFrame(() => { scroller.scrollTop = scroller.scrollHeight })
   }
 
@@ -603,6 +687,27 @@ export function mountChat({ main, scroller, column, heroSub }) {
       }
       return
     }
+    const forkBtn = e.target.closest('[data-fork-msg]')
+    if (forkBtn && state.activeThreadId) {
+      forkBtn.disabled = true
+      await forkThread(state.activeThreadId, forkBtn.dataset.forkMsg)
+      forkBtn.disabled = false
+      return
+    }
+    const approvePlan = e.target.closest('[data-approve-plan]')
+    if (approvePlan && state.activeThreadId) {
+      approvePlan.disabled = true
+      state.draft.turnMode = 'normal'
+      await send('Approved — please execute the plan above step by step and verify your changes.', null, { turnMode: 'normal' })
+      return
+    }
+    const trustBtn = e.target.closest('[data-trust-path]')
+    if (trustBtn) {
+      trustBtn.disabled = true
+      await setWorkspaceTrusted(trustBtn.dataset.trustPath, true)
+      if (trustBanner) { trustBanner.remove(); trustBanner = null }
+      return
+    }
     const ap = e.target.closest('[data-approve], [data-decline]')
     if (ap) {
       const card = ap.closest('.approval')
@@ -637,6 +742,7 @@ export function mountChat({ main, scroller, column, heroSub }) {
   on('route', () => { renderHeroSub(); if (state.route.type !== 'thread') renderAll() })
   on('active', renderAll)
   on('projects', renderHeroSub)
+  on('trust', refreshTrustBanner)
   on('message:add', onAdd)
   on('message:update', onUpdate)
   on('active:summary', onSummary)

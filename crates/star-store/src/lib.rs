@@ -13,13 +13,15 @@ use serde::{Serialize, de::DeserializeOwned};
 use star_protocol::{
     AddProjectScriptRequest, AppSettings, ApprovalRequest, ApprovalState, AuthMethodKind,
     BillingSource, ChatMessage, Checkpoint, ConnectorItem, CreateIdeaRequest, CreateProjectRequest,
-    CreateScheduledTaskRequest, CreateThreadRequest, IdeaItem, MessageRole, ModelDescriptor,
-    ModelSelection, ModelUsageStat, PermissionMode, Project, ProjectScript, ProviderAccountSecret,
-    ProviderAccountView, ProviderAuthState, ProviderCapabilities, ProviderConfig, ProviderKind,
-    ScheduledTask, SshAuthKind, SshHostConfig, SshHostView, ThreadDetail, ThreadStatus,
-    ThreadSummary, ToolStep, UpdateIdeaRequest, UpdateProjectRequest, UpdateScheduledTaskRequest,
-    UpsertConnectorRequest, UpsertProviderRequest, UpsertSshHostRequest,
+    CreateScheduledTaskRequest, CreateThreadRequest, IdeaItem, MessageAttachment, MessageRole,
+    ModelDescriptor, ModelSelection, ModelUsageStat, PermissionMode, Project, ProjectScript,
+    ProviderAccountSecret, ProviderAccountView, ProviderAuthState, ProviderCapabilities,
+    ProviderConfig, ProviderKind, ScheduledTask, SshAuthKind, SshHostConfig, SshHostView,
+    ThreadDetail, ThreadStatus, ThreadSummary, ToolStep, TurnMode, UpdateIdeaRequest,
+    UpdateProjectRequest, UpdateScheduledTaskRequest, UpsertConnectorRequest,
+    UpsertProviderRequest, UpsertSshHostRequest,
 };
+use star_workspace::instructions::normalize_workspace_key;
 use star_workspace::vault::{SecretVault, is_protected_marker};
 
 /// Typed error for lookups that found nothing. Returned inside `anyhow::Error`;
@@ -104,6 +106,10 @@ CREATE TABLE IF NOT EXISTS messages (
     cost_usd      REAL,
     duration_ms   INTEGER,
     tokens_per_sec REAL,
+    attachments_json TEXT,
+    parent_id     TEXT,
+    turn_mode     TEXT,
+    is_compaction INTEGER NOT NULL DEFAULT 0,
     created_at    TEXT NOT NULL,
     seq           INTEGER NOT NULL
 );
@@ -125,9 +131,14 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     run_id     TEXT NOT NULL,
     label      TEXT NOT NULL,
     git_ref    TEXT,
+    message_id TEXT,
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_checkpoints_thread ON checkpoints(thread_id);
+CREATE TABLE IF NOT EXISTS trusted_workspaces (
+    path       TEXT PRIMARY KEY,
+    trusted_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS providers (
     id           TEXT PRIMARY KEY,
     name         TEXT NOT NULL,
@@ -229,7 +240,7 @@ CREATE TABLE IF NOT EXISTS provider_accounts (
 CREATE INDEX IF NOT EXISTS idx_provider_accounts_provider ON provider_accounts(provider_id);
 "#;
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 const SETTINGS_KEY: &str = "app_settings";
 
 /// Thread-safe SQLite-backed store for all Star Code state.
@@ -282,6 +293,7 @@ impl StarStore {
         conn.execute_batch(SCHEMA)?;
         ensure_project_columns(&conn)?;
         ensure_message_columns(&conn)?;
+        ensure_checkpoint_columns(&conn)?;
         let prev_version: i64 = conn
             .query_row("SELECT value FROM schema_meta WHERE key = 'version'", [], |r| r.get::<_, String>(0))
             .optional()?
@@ -513,6 +525,8 @@ impl StarStore {
             messages: self.list_messages(id)?,
             approvals: self.list_approvals(id)?,
             checkpoints: self.list_checkpoints(id)?,
+            todos: Vec::new(),
+            queued_messages: Vec::new(),
         })
     }
 
@@ -686,11 +700,17 @@ impl StarStore {
                 |r| r.get(0),
             )?;
             for (offset, m) in [(0i64, &u), (1i64, &a)] {
+                let attachments_json = if m.attachments.is_empty() {
+                    None
+                } else {
+                    Some(to_json(&m.attachments)?)
+                };
                 tx.execute(
                     "INSERT INTO messages(id, thread_id, run_id, role, text, reasoning, reasoning_ms, tool_steps,
                                           model_label, input_tokens, output_tokens, cost_usd, duration_ms,
-                                          tokens_per_sec, created_at, seq)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+                                          tokens_per_sec, attachments_json, parent_id, turn_mode, is_compaction,
+                                          created_at, seq)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
                     params![
                         m.id,
                         m.thread_id,
@@ -706,6 +726,10 @@ impl StarStore {
                         m.cost_usd,
                         m.duration_ms.map(|v| v as i64),
                         m.tokens_per_sec,
+                        attachments_json,
+                        m.parent_id,
+                        enum_str(&m.turn_mode)?,
+                        if m.is_compaction { 1i64 } else { 0i64 },
                         m.created_at,
                         base_seq + offset
                     ],
@@ -743,11 +767,17 @@ impl StarStore {
             params![m.thread_id],
             |r| r.get(0),
         )?;
+        let attachments_json = if m.attachments.is_empty() {
+            None
+        } else {
+            Some(to_json(&m.attachments)?)
+        };
         tx.execute(
             "INSERT INTO messages(id, thread_id, run_id, role, text, reasoning, reasoning_ms, tool_steps,
                                   model_label, input_tokens, output_tokens, cost_usd, duration_ms,
-                                  tokens_per_sec, created_at, seq)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+                                  tokens_per_sec, attachments_json, parent_id, turn_mode, is_compaction,
+                                  created_at, seq)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
             params![
                 m.id,
                 m.thread_id,
@@ -763,6 +793,10 @@ impl StarStore {
                 m.cost_usd,
                 m.duration_ms.map(|v| v as i64),
                 m.tokens_per_sec,
+                attachments_json,
+                m.parent_id,
+                enum_str(&m.turn_mode)?,
+                if m.is_compaction { 1i64 } else { 0i64 },
                 m.created_at,
                 seq
             ],
@@ -775,10 +809,16 @@ impl StarStore {
     /// Replace the mutable fields of an existing message (text, reasoning, tool steps, usage...).
     pub fn update_message(&self, message: &ChatMessage) -> Result<ChatMessage> {
         let conn = self.conn();
+        let attachments_json = if message.attachments.is_empty() {
+            None
+        } else {
+            Some(to_json(&message.attachments)?)
+        };
         let n = conn.execute(
             "UPDATE messages SET run_id = ?2, role = ?3, text = ?4, reasoning = ?5, reasoning_ms = ?6,
                     tool_steps = ?7, model_label = ?8, input_tokens = ?9, output_tokens = ?10, cost_usd = ?11,
-                    duration_ms = ?12, tokens_per_sec = ?13, created_at = ?14
+                    duration_ms = ?12, tokens_per_sec = ?13, attachments_json = ?14, parent_id = ?15,
+                    turn_mode = ?16, is_compaction = ?17, created_at = ?18
              WHERE id = ?1",
             params![
                 message.id,
@@ -794,6 +834,10 @@ impl StarStore {
                 message.cost_usd,
                 message.duration_ms.map(|v| v as i64),
                 message.tokens_per_sec,
+                attachments_json,
+                message.parent_id,
+                enum_str(&message.turn_mode)?,
+                if message.is_compaction { 1i64 } else { 0i64 },
                 message.created_at
             ],
         )?;
@@ -817,6 +861,151 @@ impl StarStore {
         let conn = self.conn();
         let mut stmt = conn.prepare(&format!("{MESSAGE_SELECT} WHERE thread_id = ?1 ORDER BY seq"))?;
         let rows = stmt.query_map(params![thread_id], row_to_message)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Delete all messages strictly after `message_id` in `thread_id` (used for conversation rewind).
+    /// Returns the number of removed messages.
+    pub fn truncate_messages_after(&self, thread_id: &str, message_id: &str) -> Result<usize> {
+        let conn = self.conn();
+        let tx = conn.unchecked_transaction()?;
+        let target_seq: Option<i64> = tx
+            .query_row(
+                "SELECT seq FROM messages WHERE id = ?1 AND thread_id = ?2",
+                params![message_id, thread_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(seq) = target_seq else {
+            return Err(not_found("message", message_id));
+        };
+        let removed = tx.execute(
+            "DELETE FROM messages WHERE thread_id = ?1 AND seq > ?2",
+            params![thread_id, seq],
+        )?;
+        Self::touch_thread(&tx, thread_id)?;
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    /// Fork `thread_id` at `message_id`: creates a new sibling thread with the same project,
+    /// model selection, and permission mode, copying messages up to and including `message_id`.
+    pub fn fork_thread_at_message(&self, thread_id: &str, message_id: &str) -> Result<ThreadDetail> {
+        let src_thread = self.get_thread(thread_id)?;
+        let src_messages = self.list_messages(thread_id)?;
+        let Some(cut_idx) = src_messages.iter().position(|m| m.id == message_id) else {
+            return Err(not_found("message", message_id));
+        };
+        let prefix = &src_messages[..=cut_idx];
+        let fork_title = if src_thread.title.ends_with("(fork)") {
+            src_thread.title.clone()
+        } else {
+            format!("{} (fork)", src_thread.title)
+        };
+        let new_thread_id = new_id();
+        let now = now_rfc3339();
+        {
+            let conn = self.conn();
+            let tx = conn.unchecked_transaction()?;
+            tx.execute(
+                "INSERT INTO threads(id, project_id, title, branch, worktree_path, status, provider_id,
+                                     model_id, effort, permission_mode, created_at, updated_at)
+                 VALUES(?1,?2,?3,NULL,NULL,?4,?5,?6,?7,?8,?9,?9)",
+                params![
+                    new_thread_id,
+                    src_thread.project_id,
+                    fork_title,
+                    enum_str(&ThreadStatus::Idle)?,
+                    src_thread.model_selection.provider_id,
+                    src_thread.model_selection.model_id,
+                    src_thread.model_selection.effort,
+                    enum_str(&src_thread.permission_mode)?,
+                    now,
+                ],
+            )?;
+            let mut prev_new_id: Option<String> = None;
+            for (idx, m) in prefix.iter().enumerate() {
+                let copied_id = new_id();
+                let parent_ref = prev_new_id.clone().or_else(|| m.parent_id.clone());
+                let attachments_json = if m.attachments.is_empty() {
+                    None
+                } else {
+                    Some(to_json(&m.attachments)?)
+                };
+                tx.execute(
+                    "INSERT INTO messages(id, thread_id, run_id, role, text, reasoning, reasoning_ms, tool_steps,
+                                          model_label, input_tokens, output_tokens, cost_usd, duration_ms,
+                                          tokens_per_sec, attachments_json, parent_id, turn_mode, is_compaction,
+                                          created_at, seq)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
+                    params![
+                        copied_id,
+                        new_thread_id,
+                        m.run_id,
+                        enum_str(&m.role)?,
+                        m.text,
+                        m.reasoning,
+                        m.reasoning_ms.map(|v| v as i64),
+                        to_json(&m.tool_steps)?,
+                        m.model_label,
+                        m.input_tokens.map(|v| v as i64),
+                        m.output_tokens.map(|v| v as i64),
+                        m.cost_usd,
+                        m.duration_ms.map(|v| v as i64),
+                        m.tokens_per_sec,
+                        attachments_json,
+                        parent_ref,
+                        enum_str(&m.turn_mode)?,
+                        if m.is_compaction { 1i64 } else { 0i64 },
+                        m.created_at,
+                        (idx + 1) as i64
+                    ],
+                )?;
+                prev_new_id = Some(copied_id);
+            }
+            tx.commit()?;
+        }
+        self.get_thread_detail(&new_thread_id)
+    }
+
+    // ------------------------------------------------------------------ trusted workspaces
+
+    pub fn is_workspace_trusted(&self, path: &str) -> Result<bool> {
+        let key = normalize_workspace_key(Path::new(path));
+        if key.is_empty() {
+            return Ok(false);
+        }
+        let conn = self.conn();
+        let found: Option<i64> = conn
+            .query_row("SELECT 1 FROM trusted_workspaces WHERE path = ?1", params![key], |r| r.get(0))
+            .optional()?;
+        Ok(found.is_some())
+    }
+
+    pub fn set_workspace_trusted(&self, path: &str, trusted: bool) -> Result<Vec<String>> {
+        let key = normalize_workspace_key(Path::new(path));
+        if key.is_empty() {
+            return Err(anyhow!("workspace path must not be empty"));
+        }
+        {
+            let conn = self.conn();
+            if trusted {
+                conn.execute(
+                    "INSERT INTO trusted_workspaces(path, trusted_at) VALUES(?1, ?2)
+                     ON CONFLICT(path) DO UPDATE SET trusted_at = excluded.trusted_at",
+                    params![key, now_rfc3339()],
+                )?;
+            } else {
+                conn.execute("DELETE FROM trusted_workspaces WHERE path = ?1", params![key])?;
+            }
+        }
+        self.list_trusted_workspaces()
+    }
+
+    pub fn list_trusted_workspaces(&self) -> Result<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT path FROM trusted_workspaces ORDER BY path")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
@@ -896,8 +1085,8 @@ impl StarStore {
             c.created_at = now_rfc3339();
         }
         self.conn().execute(
-            "INSERT INTO checkpoints(id, thread_id, run_id, label, git_ref, created_at) VALUES(?1,?2,?3,?4,?5,?6)",
-            params![c.id, c.thread_id, c.run_id, c.label, c.git_ref, c.created_at],
+            "INSERT INTO checkpoints(id, thread_id, run_id, label, git_ref, message_id, created_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            params![c.id, c.thread_id, c.run_id, c.label, c.git_ref, c.message_id, c.created_at],
         )?;
         Ok(c)
     }
@@ -905,7 +1094,7 @@ impl StarStore {
     pub fn list_checkpoints(&self, thread_id: &str) -> Result<Vec<Checkpoint>> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT id, thread_id, run_id, label, git_ref, created_at FROM checkpoints
+            "SELECT id, thread_id, run_id, label, git_ref, message_id, created_at FROM checkpoints
              WHERE thread_id = ?1 ORDER BY created_at, rowid",
         )?;
         let rows = stmt.query_map(params![thread_id], row_to_checkpoint)?;
@@ -915,7 +1104,7 @@ impl StarStore {
     pub fn get_checkpoint(&self, id: &str) -> Result<Checkpoint> {
         let conn = self.conn();
         conn.query_row(
-            "SELECT id, thread_id, run_id, label, git_ref, created_at FROM checkpoints WHERE id = ?1",
+            "SELECT id, thread_id, run_id, label, git_ref, message_id, created_at FROM checkpoints WHERE id = ?1",
             params![id],
             row_to_checkpoint,
         )
@@ -1779,6 +1968,10 @@ impl StarStore {
                 enabled: r.get::<_, i64>(7)? != 0,
                 source: "star-code".into(),
                 editable: true,
+                status: String::new(),
+                tool_count: 0,
+                tool_names: Vec::new(),
+                status_detail: None,
                 created_at: r.get(8)?,
             })
         })?;
@@ -1826,6 +2019,10 @@ impl StarStore {
             enabled: req.enabled,
             source: "star-code".into(),
             editable: true,
+            status: String::new(),
+            tool_count: 0,
+            tool_names: Vec::new(),
+            status_detail: None,
             created_at: now.clone(),
         };
         self.conn().execute(
@@ -2514,15 +2711,49 @@ fn ensure_message_columns(conn: &Connection) -> Result<()> {
     if !cols.iter().any(|c| c == "tokens_per_sec") {
         conn.execute("ALTER TABLE messages ADD COLUMN tokens_per_sec REAL", [])?;
     }
+    if !cols.iter().any(|c| c == "attachments_json") {
+        conn.execute("ALTER TABLE messages ADD COLUMN attachments_json TEXT", [])?;
+    }
+    if !cols.iter().any(|c| c == "parent_id") {
+        conn.execute("ALTER TABLE messages ADD COLUMN parent_id TEXT", [])?;
+    }
+    if !cols.iter().any(|c| c == "turn_mode") {
+        conn.execute("ALTER TABLE messages ADD COLUMN turn_mode TEXT", [])?;
+    }
+    if !cols.iter().any(|c| c == "is_compaction") {
+        conn.execute("ALTER TABLE messages ADD COLUMN is_compaction INTEGER NOT NULL DEFAULT 0", [])?;
+    }
+    Ok(())
+}
+
+fn ensure_checkpoint_columns(conn: &Connection) -> Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(checkpoints)")?;
+    let cols: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !cols.iter().any(|c| c == "message_id") {
+        conn.execute("ALTER TABLE checkpoints ADD COLUMN message_id TEXT", [])?;
+    }
     Ok(())
 }
 
 const MESSAGE_SELECT: &str = "SELECT id, thread_id, run_id, role, text, reasoning, reasoning_ms, tool_steps, model_label,
-        input_tokens, output_tokens, cost_usd, duration_ms, tokens_per_sec, created_at FROM messages";
+        input_tokens, output_tokens, cost_usd, duration_ms, tokens_per_sec, attachments_json, parent_id, turn_mode, is_compaction, created_at FROM messages";
 
 fn row_to_message(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
     let steps: String = row.get(7)?;
     let role: MessageRole = parse_col(row, 3)?;
+    let attachments_raw: Option<String> = row.get(14)?;
+    let attachments: Vec<MessageAttachment> = attachments_raw
+        .as_deref()
+        .map(from_json)
+        .unwrap_or_default();
+    let turn_mode_raw: Option<String> = row.get(16)?;
+    let turn_mode: TurnMode = turn_mode_raw
+        .as_deref()
+        .and_then(enum_parse)
+        .unwrap_or_default();
+    let is_compaction = row.get::<_, Option<i64>>(17)?.unwrap_or(0) != 0;
     Ok(ChatMessage {
         id: row.get(0)?,
         thread_id: row.get(1)?,
@@ -2538,7 +2769,11 @@ fn row_to_message(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
         cost_usd: row.get(11)?,
         duration_ms: opt_u64(row, 12)?,
         tokens_per_sec: row.get(13)?,
-        created_at: row.get(14)?,
+        attachments,
+        parent_id: row.get(15)?,
+        turn_mode,
+        is_compaction,
+        created_at: row.get(18)?,
     })
 }
 
@@ -2565,7 +2800,8 @@ fn row_to_checkpoint(row: &Row<'_>) -> rusqlite::Result<Checkpoint> {
         run_id: row.get(2)?,
         label: row.get(3)?,
         git_ref: row.get(4)?,
-        created_at: row.get(5)?,
+        message_id: row.get(5)?,
+        created_at: row.get(6)?,
     })
 }
 

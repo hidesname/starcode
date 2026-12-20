@@ -49,6 +49,7 @@ export const api = {
   updateProject: (id, body) => request('PATCH', `/api/projects/${enc(id)}`, body),
   deleteProject: (id) => request('DELETE', `/api/projects/${enc(id)}`),
   addProjectScript: (id, name, command) => request('POST', `/api/projects/${enc(id)}/scripts`, { name, command }),
+  projectFiles: (id, q = '', limit = 25) => request('GET', `/api/projects/${enc(id)}/files?q=${enc(q)}&limit=${limit}`),
   uploadProjectIcon: async (file) => {
     const type = file.type || (file.name?.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : file.name?.toLowerCase().endsWith('.ico') ? 'image/x-icon' : 'image/png')
     const resp = await fetch('/api/projects/icons', {
@@ -74,6 +75,11 @@ export const api = {
   patchThread: (id, body) => request('PATCH', `/api/threads/${enc(id)}`, body),
   deleteThread: (id) => request('DELETE', `/api/threads/${enc(id)}`),
   sendMessage: (id, body) => request('POST', `/api/threads/${enc(id)}/messages`, body),
+  threadFiles: (id, q = '', limit = 25) => request('GET', `/api/threads/${enc(id)}/files?q=${enc(q)}&limit=${limit}`),
+  rewindThread: (id, checkpointId, mode = 'both') => request('POST', `/api/threads/${enc(id)}/rewind`, { checkpointId, mode }),
+  forkThread: (id, messageId) => request('POST', `/api/threads/${enc(id)}/fork`, { messageId }),
+  handoffThread: (id, goal = null) => request('POST', `/api/threads/${enc(id)}/handoff`, { goal: goal || null }),
+  cancelQueued: (id, queueId) => request('DELETE', `/api/threads/${enc(id)}/queue/${enc(queueId)}`),
   stopThread: (id) => request('POST', `/api/threads/${enc(id)}/stop`),
   settleThread: (id) => request('POST', `/api/threads/${enc(id)}/settle`),
   rollback: (id, checkpointId) => request('POST', `/api/threads/${enc(id)}/checkpoints/${enc(checkpointId)}/rollback`),
@@ -123,6 +129,8 @@ export const api = {
   openExplorer: (path) => request('POST', '/api/workspace/open-explorer', { path: path ?? null }),
   pickFolder: (initialPath = null) => request('POST', '/api/workspace/pick-folder', { initialPath: initialPath || null }),
   workspacePrs: (projectId = null) => request('GET', projectId ? `/api/workspace/prs?projectId=${enc(projectId)}` : '/api/workspace/prs'),
+  workspaceTrust: (path) => request('GET', `/api/workspace/trust?path=${enc(path)}`),
+  setWorkspaceTrust: (path, trusted) => request('POST', '/api/workspace/trust', { path, trusted: !!trusted }),
   scheduledTasks: () => request('GET', '/api/scheduled'),
   createScheduledTask: (body) => request('POST', '/api/scheduled', body),
   updateScheduledTask: (id, body) => request('PATCH', `/api/scheduled/${enc(id)}`, body),
@@ -136,6 +144,7 @@ export const api = {
   createSkill: (body) => request('POST', '/api/skills', body),
   deleteSkill: (id) => request('DELETE', `/api/skills/${enc(id)}`),
   connectors: () => request('GET', '/api/connectors'),
+  refreshConnectors: () => request('POST', '/api/connectors/refresh'),
   upsertConnector: (body) => request('POST', '/api/connectors', body),
   deleteConnector: (id) => request('DELETE', `/api/connectors/${enc(id)}`),
   sshHosts: () => request('GET', '/api/ssh/hosts'),

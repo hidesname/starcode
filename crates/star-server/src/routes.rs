@@ -3,7 +3,7 @@ use crate::auth_manager::{
     oauth_callback_html, resolve_provider_for_run, start_provider_auth, test_provider_account,
 };
 use crate::error::ApiError;
-use crate::orchestrator::{dispatch_user_message, stop_thread_run};
+use crate::orchestrator::{DispatchResult, dispatch_user_message, stop_thread_run};
 use crate::state::AppState;
 use axum::{
     Json, Router,
@@ -17,16 +17,18 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use star_protocol::{
     AddProjectScriptRequest, AppSettings, ApprovalDecisionRequest, ApprovalRequest,
-    AuthFlowSessionView, BootstrapSnapshot, CancelProviderAuthRequest, CompleteProviderAuthRequest,
-    ConnectorItem, CreateIdeaRequest, CreateProjectRequest, CreateScheduledTaskRequest,
-    CreateSkillRequest, CreateThreadRequest, GitWorkspaceDiff, HostTelemetry, IdeaItem,
-    ModelSelection, OpenExplorerRequest, PickFolderRequest, Project, ProjectPullRequests,
-    ProviderAccountView, ProviderAuthActionResult, ProviderAuthState, ProviderKind, ProviderView,
-    RunTerminalRequest, ScheduledTask, SendMessageRequest, ServerEvent, SkillItem,
-    SshConfigCandidate, SshExecRequest, SshExecResult, SshHostView, SshInstallRequest,
-    SshTestResult, StartProviderAuthRequest, ThreadDetail, ThreadSummary, UpdateIdeaRequest,
-    UpdateProjectRequest, UpdateScheduledTaskRequest, UpsertConnectorRequest,
-    UpsertProviderRequest, UpsertSshHostRequest, UsageSummary,
+    AuthFlowSessionView, BootstrapSnapshot, CancelProviderAuthRequest, ChatMessage,
+    CompleteProviderAuthRequest, ConnectorItem, CreateIdeaRequest, CreateProjectRequest,
+    CreateScheduledTaskRequest, CreateSkillRequest, CreateThreadRequest, ForkThreadRequest,
+    GitWorkspaceDiff, HostTelemetry, IdeaItem, MessageRole, ModelSelection, OpenExplorerRequest,
+    PickFolderRequest, Project, ProjectPullRequests, ProviderAccountView, ProviderAuthActionResult,
+    ProviderAuthState, ProviderKind, ProviderView, RewindMode, RewindThreadRequest,
+    RunTerminalRequest, ScheduledTask, SendMessageRequest, ServerEvent, SetWorkspaceTrustRequest,
+    SkillItem, SshConfigCandidate, SshExecRequest, SshExecResult, SshHostView, SshInstallRequest,
+    SshTestResult, StartProviderAuthRequest, ThreadDetail, ThreadSummary, TurnMode,
+    UpdateIdeaRequest, UpdateProjectRequest, UpdateScheduledTaskRequest, UpsertConnectorRequest,
+    UpsertProviderRequest, UpsertSshHostRequest, UsageSummary, WorkspaceFileEntry,
+    WorkspaceTrustStatus,
 };
 use star_providers::{ProbeResult, ProviderAuthInfo, ProviderRunner, supports_cli_auth};
 use star_store::ThreadUpdate;
@@ -50,6 +52,7 @@ pub fn api_router() -> Router<AppState> {
             axum::routing::patch(update_project).delete(delete_project),
         )
         .route("/projects/{id}/scripts", post(add_project_script))
+        .route("/projects/{id}/files", get(search_project_files))
         .route("/threads", get(list_threads).post(create_thread))
         .route(
             "/threads/{id}",
@@ -58,6 +61,11 @@ pub fn api_router() -> Router<AppState> {
                 .delete(delete_thread),
         )
         .route("/threads/{id}/messages", post(send_message))
+        .route("/threads/{id}/files", get(search_thread_files))
+        .route("/threads/{id}/rewind", post(rewind_thread))
+        .route("/threads/{id}/fork", post(fork_thread))
+        .route("/threads/{id}/handoff", post(handoff_thread))
+        .route("/threads/{id}/queue/{queue_id}", delete(cancel_queued_message))
         .route("/threads/{id}/stop", post(stop_thread))
         .route("/threads/{id}/settle", post(settle_thread))
         .route(
@@ -101,6 +109,10 @@ pub fn api_router() -> Router<AppState> {
         .route("/workspace/open-explorer", post(open_explorer))
         .route("/workspace/pick-folder", post(pick_folder))
         .route("/workspace/prs", get(list_workspace_prs))
+        .route(
+            "/workspace/trust",
+            get(get_workspace_trust).post(set_workspace_trust),
+        )
         .route("/scheduled", get(list_scheduled).post(create_scheduled))
         .route(
             "/scheduled/{id}",
@@ -115,6 +127,7 @@ pub fn api_router() -> Router<AppState> {
         .route("/skills", get(list_skills).post(create_skill))
         .route("/skills/{id}", delete(delete_skill))
         .route("/connectors", get(list_connectors).post(upsert_connector))
+        .route("/connectors/refresh", post(refresh_connectors))
         .route("/connectors/{id}", delete(delete_connector))
         .route("/ssh/hosts", get(list_ssh_hosts).post(upsert_ssh_host))
         .route("/ssh/discover", get(discover_ssh_hosts))
@@ -318,6 +331,8 @@ async fn get_thread_detail(
             *slot = live;
         }
     }
+    detail.todos = state.get_thread_todos(&id);
+    detail.queued_messages = state.list_queued_views(&id);
     Ok(Json(detail))
 }
 
@@ -337,8 +352,20 @@ async fn delete_thread(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
+    let existing = state.store.get_thread(&id).ok();
     stop_thread_run(&state, &id);
     state.store.delete_thread(&id)?;
+    if let Some(t) = existing {
+        if let (Some(wt), Some(pid)) = (t.worktree_path, t.project_id) {
+            if let Ok(proj) = state.store.get_project(&pid) {
+                let repo = PathBuf::from(&proj.path);
+                let wt_path = PathBuf::from(&wt);
+                tokio::spawn(async move {
+                    let _ = star_workspace::remove_worktree(&repo, &wt_path).await;
+                });
+            }
+        }
+    }
     state.broadcast(ServerEvent::ThreadDeleted { thread_id: id });
     Ok(Json(json!({ "ok": true })))
 }
@@ -348,11 +375,245 @@ async fn send_message(
     Path(id): Path<String>,
     Json(req): Json<SendMessageRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let (user_message, run_id) = dispatch_user_message(state, id, req).await?;
-    Ok(Json(json!({
-        "userMessage": user_message,
-        "runId": run_id
-    })))
+    match dispatch_user_message(state, id, req).await? {
+        DispatchResult::Started { user_message, run_id } => Ok(Json(json!({
+            "userMessage": user_message,
+            "runId": run_id,
+            "queued": false
+        }))),
+        DispatchResult::Queued { item } => Ok(Json(json!({
+            "queued": true,
+            "queuedItem": item
+        }))),
+    }
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct FileSearchQuery {
+    q: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn search_project_files(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<FileSearchQuery>,
+) -> Result<Json<Vec<WorkspaceFileEntry>>, ApiError> {
+    let project = state.store.get_project(&id)?;
+    let root = PathBuf::from(&project.path);
+    let q = query.q.unwrap_or_default();
+    let limit = query.limit.unwrap_or(25).clamp(1, 100);
+    let hits = tokio::task::spawn_blocking(move || {
+        star_workspace::files::search_workspace_files(&root, &q, limit)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("file search failed: {e}")))?;
+    Ok(Json(hits))
+}
+
+async fn search_thread_files(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<FileSearchQuery>,
+) -> Result<Json<Vec<WorkspaceFileEntry>>, ApiError> {
+    let root = state
+        .resolve_thread_cwd_checked(&id)
+        .map_err(|e| ApiError::bad_request(e.to_string()))?
+        .ok_or_else(|| ApiError::bad_request("Thread workspace directory not found"))?;
+    let q = query.q.unwrap_or_default();
+    let limit = query.limit.unwrap_or(25).clamp(1, 100);
+    let hits = tokio::task::spawn_blocking(move || {
+        star_workspace::files::search_workspace_files(&root, &q, limit)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("file search failed: {e}")))?;
+    Ok(Json(hits))
+}
+
+async fn rewind_thread(
+    State(state): State<AppState>,
+    Path(thread_id): Path<String>,
+    Json(req): Json<RewindThreadRequest>,
+) -> Result<Json<ThreadDetail>, ApiError> {
+    let checkpoint = state.store.get_checkpoint(&req.checkpoint_id)?;
+    if checkpoint.thread_id != thread_id {
+        return Err(ApiError::not_found("Checkpoint does not belong to thread"));
+    }
+    stop_thread_run(&state, &thread_id);
+
+    if matches!(req.mode, RewindMode::CodeOnly | RewindMode::Both) {
+        let git_ref = checkpoint
+            .git_ref
+            .as_deref()
+            .ok_or_else(|| ApiError::bad_request("Checkpoint has no Git snapshot ref"))?;
+        let cwd = state
+            .resolve_thread_cwd_checked(&thread_id)
+            .map_err(|e| ApiError::bad_request(e.to_string()))?
+            .ok_or_else(|| ApiError::bad_request("Thread workspace directory not found"))?;
+        star_workspace::rollback_checkpoint(&cwd, git_ref).await?;
+    }
+
+    if matches!(req.mode, RewindMode::ConversationOnly | RewindMode::Both) {
+        let target_msg_id = checkpoint.message_id.clone().or_else(|| {
+            state
+                .store
+                .list_messages(&thread_id)
+                .ok()
+                .and_then(|msgs| {
+                    msgs.into_iter()
+                        .rev()
+                        .find(|m| m.run_id.as_deref() == Some(checkpoint.run_id.as_str()))
+                        .map(|m| m.id)
+                })
+        });
+        if let Some(mid) = target_msg_id {
+            let _ = state.store.truncate_messages_after(&thread_id, &mid);
+        }
+    }
+
+    state.broadcast(ServerEvent::ThreadRewound {
+        thread_id: thread_id.clone(),
+    });
+    let mut detail = state.store.get_thread_detail(&thread_id)?;
+    detail.todos = state.get_thread_todos(&thread_id);
+    detail.queued_messages = state.list_queued_views(&thread_id);
+    Ok(Json(detail))
+}
+
+async fn fork_thread(
+    State(state): State<AppState>,
+    Path(thread_id): Path<String>,
+    Json(req): Json<ForkThreadRequest>,
+) -> Result<Json<ThreadDetail>, ApiError> {
+    let detail = state
+        .store
+        .fork_thread_at_message(&thread_id, &req.message_id)?;
+    state.broadcast(ServerEvent::ThreadUpdated {
+        thread: detail.summary.clone(),
+    });
+    Ok(Json(detail))
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct HandoffRequest {
+    #[serde(default)]
+    goal: Option<String>,
+}
+
+async fn handoff_thread(
+    State(state): State<AppState>,
+    Path(thread_id): Path<String>,
+    body: Option<Json<HandoffRequest>>,
+) -> Result<Json<ThreadDetail>, ApiError> {
+    let src = state.store.get_thread(&thread_id)?;
+    let msgs = state.store.list_messages(&thread_id)?;
+    let goal = body.and_then(|b| b.0.goal);
+    let summary = star_providers::compaction::deterministic_fallback_summary(&msgs, goal.as_deref());
+    let new_title = match goal.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(g) => {
+            let mut s: String = g.chars().take(45).collect();
+            if g.chars().count() > 45 {
+                s.push_str("...");
+            }
+            s
+        }
+        None => format!("{} (handoff)", src.title),
+    };
+    let created = state.store.create_thread(&CreateThreadRequest {
+        project_id: src.project_id.clone(),
+        title: Some(new_title),
+        model_selection: Some(src.model_selection.clone()),
+        permission_mode: Some(src.permission_mode.clone()),
+        create_worktree: Some(false),
+    })?;
+    let seed = ChatMessage {
+        id: star_store::new_id(),
+        thread_id: created.id.clone(),
+        run_id: None,
+        role: MessageRole::System,
+        text: summary,
+        reasoning: None,
+        reasoning_ms: None,
+        tool_steps: vec![],
+        model_label: Some("Thread handoff".into()),
+        input_tokens: None,
+        output_tokens: None,
+        cost_usd: None,
+        duration_ms: None,
+        tokens_per_sec: None,
+        attachments: vec![],
+        parent_id: None,
+        turn_mode: TurnMode::Normal,
+        is_compaction: true,
+        created_at: star_store::now_rfc3339(),
+    };
+    state.store.add_message(&seed)?;
+    state.broadcast(ServerEvent::ThreadUpdated {
+        thread: created.clone(),
+    });
+    let detail = state.store.get_thread_detail(&created.id)?;
+    Ok(Json(detail))
+}
+
+async fn cancel_queued_message(
+    State(state): State<AppState>,
+    Path((thread_id, queue_id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    let removed = state.remove_queued_turn(&thread_id, &queue_id);
+    Ok(Json(json!({ "ok": removed })))
+}
+
+#[derive(Debug, Deserialize)]
+struct TrustQuery {
+    path: String,
+}
+
+async fn get_workspace_trust(
+    State(state): State<AppState>,
+    Query(query): Query<TrustQuery>,
+) -> Result<Json<WorkspaceTrustStatus>, ApiError> {
+    let trusted = state.store.is_workspace_trusted(&query.path)?;
+    let p = PathBuf::from(&query.path);
+    let wi = tokio::task::spawn_blocking(move || {
+        star_workspace::instructions::discover_workspace_instructions(
+            &p,
+            trusted,
+            star_workspace::instructions::DEFAULT_MAX_RULE_BYTES,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("trust inspection failed: {e}")))?;
+    Ok(Json(WorkspaceTrustStatus {
+        path: query.path,
+        trusted,
+        rule_files: wi.detected_rule_files,
+        skill_count: wi.detected_project_skill_count,
+    }))
+}
+
+async fn set_workspace_trust(
+    State(state): State<AppState>,
+    Json(req): Json<SetWorkspaceTrustRequest>,
+) -> Result<Json<WorkspaceTrustStatus>, ApiError> {
+    let paths = state.store.set_workspace_trusted(&req.path, req.trusted)?;
+    state.broadcast(ServerEvent::TrustedWorkspacesUpdated { paths });
+    let p = PathBuf::from(&req.path);
+    let trusted = req.trusted;
+    let wi = tokio::task::spawn_blocking(move || {
+        star_workspace::instructions::discover_workspace_instructions(
+            &p,
+            trusted,
+            star_workspace::instructions::DEFAULT_MAX_RULE_BYTES,
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("trust inspection failed: {e}")))?;
+    Ok(Json(WorkspaceTrustStatus {
+        path: req.path,
+        trusted,
+        rule_files: wi.detected_rule_files,
+        skill_count: wi.detected_project_skill_count,
+    }))
 }
 
 async fn stop_thread(
@@ -1216,6 +1477,9 @@ pub(crate) async fn execute_scheduled_task(
             text: task.prompt.clone(),
             model_selection: Some(selection),
             permission_mode: Some(settings.default_permission_mode),
+            attachments: vec![],
+            turn_mode: TurnMode::Normal,
+            queue_if_running: false,
         },
     )
     .await?;
@@ -1321,7 +1585,25 @@ async fn list_connectors(
             .await
             .unwrap_or_default();
     items.extend(external);
+    let statuses = state.mcp_pool.statuses().await;
+    for item in &mut items {
+        if let Some(rt) = statuses.get(&item.id) {
+            item.status = rt.status.clone();
+            item.tool_count = rt.tools.len() as u32;
+            item.tool_names = rt.tools.iter().map(|t| t.raw_name.clone()).collect();
+            item.status_detail = rt.detail.clone();
+        } else {
+            item.status = if item.enabled { "idle".into() } else { "disabled".into() };
+        }
+    }
     Ok(Json(items))
+}
+
+async fn refresh_connectors(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<ConnectorItem>>, ApiError> {
+    state.sync_mcp_connectors().await;
+    list_connectors(State(state)).await
 }
 
 async fn upsert_connector(
@@ -1332,6 +1614,10 @@ async fn upsert_connector(
         .store
         .upsert_connector(&req)
         .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let bg = state.clone();
+    tokio::spawn(async move {
+        bg.sync_mcp_connectors().await;
+    });
     Ok(Json(item))
 }
 
@@ -1340,6 +1626,10 @@ async fn delete_connector(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     state.store.delete_connector(&id)?;
+    let bg = state.clone();
+    tokio::spawn(async move {
+        bg.sync_mcp_connectors().await;
+    });
     Ok(Json(json!({ "ok": true })))
 }
 

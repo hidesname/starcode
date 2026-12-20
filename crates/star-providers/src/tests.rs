@@ -46,6 +46,10 @@ fn chat(role: MessageRole, text: &str) -> ChatMessage {
         cost_usd: None,
         duration_ms: None,
         tokens_per_sec: None,
+        attachments: vec![],
+        parent_id: None,
+        turn_mode: star_protocol::TurnMode::Normal,
+        is_compaction: false,
         created_at: String::new(),
     }
 }
@@ -67,6 +71,12 @@ fn request(p: ProviderConfig, cwd: &std::path::Path, mode: PermissionMode, promp
         read_only_tools: false,
         system_override: None,
         custom_instructions: None,
+        attachments: vec![],
+        turn_mode: star_protocol::TurnMode::Normal,
+        workspace_instructions: None,
+        mcp_pool: None,
+        data_dir: None,
+        skills: vec![],
     }
 }
 
@@ -113,7 +123,7 @@ fn drain(rx: &mut mpsc::UnboundedReceiver<AgentEvent>) -> Vec<AgentEvent> {
 fn ctx_for(req: RunRequest) -> (TurnCtx, mpsc::UnboundedReceiver<AgentEvent>) {
     let (tx, rx) = mpsc::unbounded_channel();
     let (_ctx_cancel_tx, cancel) = watch::channel(false);
-    (TurnCtx { req, tx, gate: Arc::new(AutoApprove), cancel, http: http_client() }, rx)
+    (TurnCtx::new(req, tx, Arc::new(AutoApprove), cancel, http_client(), vec![]), rx)
 }
 
 /// Minimal HTTP server answering each sequential request with the next canned body.
@@ -242,7 +252,10 @@ fn approval_policy_matrix() {
     assert!(!needs_approval(&a, WRITE_FILE) && !needs_approval(&a, SSH_WRITE_FILE));
     assert!(needs_approval(&a, RUN_COMMAND) && needs_approval(&a, SSH_EXEC) && needs_approval(&a, SSH_INSTALL));
     assert!(!needs_approval(&f, WRITE_FILE) && !needs_approval(&f, RUN_COMMAND) && !needs_approval(&f, SSH_EXEC));
-    assert_eq!(tools::tool_specs().len(), 11);
+    assert!(needs_approval(&s, tools::EDIT_FILE) && needs_approval(&s, tools::APPLY_PATCH) && needs_approval(&s, tools::SSH_EDIT_FILE));
+    assert!(!needs_approval(&a, tools::EDIT_FILE) && !needs_approval(&a, tools::APPLY_PATCH));
+    assert!(!needs_approval(&s, tools::GREP_SEARCH) && !needs_approval(&s, tools::GLOB));
+    assert_eq!(tools::tool_specs().len(), 18);
 }
 
 // ====================================================================== discovery / views
@@ -426,7 +439,7 @@ async fn openai_agent_loop_with_tools_and_approval() {
     assert_eq!(reqs.len(), 2);
     assert!(reqs[0].0.starts_with("POST /v1/chat/completions"));
     assert_eq!(reqs[0].1["stream"], json!(true));
-    assert_eq!(reqs[0].1["tools"].as_array().unwrap().len(), 11);
+    assert_eq!(reqs[0].1["tools"].as_array().unwrap().len(), 18);
     let msgs = reqs[1].1["messages"].as_array().unwrap();
     assert_eq!(msgs[0]["role"], "system");
     assert_eq!(msgs[1]["content"], "write hello");
@@ -711,7 +724,7 @@ async fn gemini_end_to_end_uses_key_query() {
     let reqs = seen.lock().unwrap();
     assert!(reqs[0].0.contains("/v1beta/models/test-model:streamGenerateContent?alt=sse&key=gkey"));
     assert_eq!(reqs[0].1["generationConfig"]["thinkingConfig"]["thinkingBudget"], 1024);
-    assert!(reqs[0].1["tools"][0]["functionDeclarations"].as_array().unwrap().len() == 11);
+    assert!(reqs[0].1["tools"][0]["functionDeclarations"].as_array().unwrap().len() == 18);
 }
 
 // ====================================================================== CLI parsers
@@ -935,13 +948,14 @@ async fn cli_runner_kills_process_on_cancel() {
     }
     let (tx, mut rx) = mpsc::unbounded_channel();
     let (cancel_tx, cancel) = watch::channel(false);
-    let ctx = TurnCtx {
-        req: request(provider(ProviderKind::ClaudeCli, None, None), &dir, PermissionMode::Supervised, "x"),
+    let ctx = TurnCtx::new(
+        request(provider(ProviderKind::ClaudeCli, None, None), &dir, PermissionMode::Supervised, "x"),
         tx,
-        gate: Arc::new(AutoApprove),
+        Arc::new(AutoApprove),
         cancel,
-        http: http_client(),
-    };
+        http_client(),
+        vec![],
+    );
     let spec = cli::CliSpec { resolved: ResolvedCommand::direct(script), args: vec![], stdin: None, env: vec![], env_remove: vec![], label: "slow".into() };
     let started = std::time::Instant::now();
     let run = tokio::spawn(async move { cli::run_cli(&ctx, spec, Box::new(ClaudeParser::new())).await });
@@ -1275,13 +1289,14 @@ fn cli_ssh_mcp_wiring_for_claude_codex_and_prompt() {
     req.ssh_mcp = Some(ep);
     let (tx, _rx) = mpsc::unbounded_channel();
     let (_cancel_tx, cancel_rx) = watch::channel(false);
-    let ctx = TurnCtx {
+    let ctx = TurnCtx::new(
         req,
         tx,
-        gate: Arc::new(AutoApprove),
-        cancel: cancel_rx,
-        http: reqwest::Client::new(),
-    };
+        Arc::new(AutoApprove),
+        cancel_rx,
+        reqwest::Client::new(),
+        vec![],
+    );
     let c_args = cli::claude_args(&ctx);
     let cfg_idx = c_args.iter().position(|a| a == "--mcp-config").expect("--mcp-config present");
     assert!(c_args[cfg_idx + 1].contains("http://127.0.0.1:7410/mcp/ssh"));

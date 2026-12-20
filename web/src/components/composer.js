@@ -4,9 +4,9 @@
 
 import {
   state, on, emit, setUI, composerSelection, composerPermission, modelLabel, modelOf, providerById, effortLevels,
-  isRunning, activeSummary, PERMISSION_MODES, PERMISSION_LABEL,
+  isRunning, activeSummary, contextProject, PERMISSION_MODES, PERMISSION_LABEL,
 } from '../store.js'
-import { send, stop, setSelection, setPermission, openSettings, navigate } from '../actions.js'
+import { send, stop, setSelection, setPermission, openSettings, navigate, cancelQueuedMessage } from '../actions.js'
 import { api, socket } from '../api.js'
 import { icon, esc, el, fmtNum, fmtTps, clamp, frame, openPopover, closePopover, hasPopover, repositionPopover, toast } from '../util.js'
 import { modelLogoHtml, providerLogoHtml } from '../modelLogos.js'
@@ -16,8 +16,9 @@ import {
 } from './authFlowModal.js'
 
 const SLASH_COMMANDS = [
+  { cmd: '/handoff', desc: 'Carry thread context cleanly into a fresh thread' },
   { cmd: '/subagent', desc: 'Delegate a focused task to a subagent' },
-  { cmd: '/plan', desc: 'Outline an approach before editing' },
+  { cmd: '/plan', desc: 'Outline an approach before editing (Plan Mode)' },
   { cmd: '/review', desc: 'Review the current changes' },
   { cmd: '/explain', desc: 'Explain how something works' },
   { cmd: '/test', desc: 'Write or run tests' },
@@ -26,6 +27,9 @@ const SLASH_COMMANDS = [
   { cmd: '/commit', desc: 'Draft a commit message' },
   { cmd: '/init', desc: 'Summarize this repo into AGENTS.md' },
 ]
+
+const MAX_ATTACH_IMAGES = 4
+const MAX_IMAGE_BYTES = 6 * 1024 * 1024
 
 const PERMISSION_ICON = {
   supervised: 'shield-lock',
@@ -89,14 +93,19 @@ function fmtCost(usd) {
 export function mountComposer({ heroSlot, dockSlot }) {
   const root = el(`
     <div class="composer-wrap">
+      <div class="composer-todos hidden" data-todos></div>
+      <div class="composer-queue hidden" data-queue></div>
+      <div class="mention-pop hidden" data-mention-pop role="listbox" aria-label="Autocomplete suggestions"></div>
       <form class="composer" autocomplete="off">
+        <input type="file" accept="image/*" multiple class="hidden" data-image-input />
         <label class="sr-only" for="composer-input">Message</label>
-        <textarea id="composer-input" rows="1" placeholder="Ask anything. @ files, $ skills, / commands" spellcheck="true"></textarea>
+        <textarea id="composer-input" rows="1" placeholder="Ask anything. @ files, $ skills, / commands — paste screenshots with Ctrl+V" spellcheck="true"></textarea>
         <div class="composer-chips"></div>
         <div class="composer-bar">
           <div class="composer-left">
             <button type="button" class="plus-orb" aria-haspopup="menu" aria-expanded="false" aria-label="Quick actions" title="Quick actions">${icon('plus')}</button>
             <button type="button" class="perm-btn" data-perm aria-haspopup="menu" aria-expanded="false" title="Choose permission mode"></button>
+            <button type="button" class="plan-toggle" data-plan-toggle aria-pressed="false" title="Plan mode — read-only exploration before editing">${icon('layout-dashboard')}<span>Plan</span></button>
           </div>
           <span class="grow"></span>
           <div class="model-capsule" role="group" aria-label="Context, model and effort">
@@ -131,8 +140,265 @@ export function mountComposer({ heroSlot, dockSlot }) {
   const hostBtn = root.querySelector('[data-host]')
   const hostName = root.querySelector('[data-hostname]')
   const permBtn = root.querySelector('[data-perm]')
+  const planBtn = root.querySelector('[data-plan-toggle]')
+  const todosBar = root.querySelector('[data-todos]')
+  const queueBar = root.querySelector('[data-queue]')
+  const mentionPop = root.querySelector('[data-mention-pop]')
+  const imageInput = root.querySelector('[data-image-input]')
 
   let currentKey = routeKey()
+  let pendingImages = [] // { id, mimeType, dataBase64, name }
+  let todosExpanded = true
+  let cachedSkills = null
+  let mentionState = { open: false, kind: null, start: 0, query: '', items: [], idx: 0, seq: 0, timer: null }
+
+  // ── Plan Mode toggle ──
+  function renderPlanToggle() {
+    const active = state.draft.turnMode === 'plan'
+    planBtn.setAttribute('aria-pressed', active ? 'true' : 'false')
+    planBtn.classList.toggle('is-active', active)
+  }
+  planBtn.addEventListener('click', () => {
+    state.draft.turnMode = state.draft.turnMode === 'plan' ? 'normal' : 'plan'
+    renderPlanToggle()
+    emit('draft')
+    ta.focus({ preventScroll: true })
+  })
+
+  // ── Live Todo checklist & Queued follow-ups ──
+  function renderTodos() {
+    const todos = state.route.type === 'thread' && state.detail ? (state.detail.todos || []) : []
+    if (!todos.length) {
+      todosBar.classList.add('hidden')
+      todosBar.innerHTML = ''
+      return
+    }
+    const done = todos.filter((t) => t.status === 'completed').length
+    const activeItem = todos.find((t) => t.status === 'in-progress')
+    todosBar.classList.remove('hidden')
+    todosBar.innerHTML = `
+      <button type="button" class="todos-head" data-toggle-todos aria-expanded="${todosExpanded}">
+        ${icon('circle-check', 'ti-sm')}
+        <span class="todos-title">Tasks</span>
+        <span class="todos-count num">${done}/${todos.length}</span>
+        ${!todosExpanded && activeItem ? `<span class="todos-active-preview truncate">${esc(activeItem.content)}</span>` : ''}
+        <span class="grow"></span>
+        ${icon(todosExpanded ? 'chevron-down' : 'chevron-right', 'ti-xs')}
+      </button>
+      ${todosExpanded ? `<div class="todos-list">${todos.map((t) => `
+        <div class="todo-row is-${esc(t.status)}">
+          <span class="todo-dot">${t.status === 'completed' ? icon('check', 'ti-xs') : ''}</span>
+          <span class="todo-text">${esc(t.content)}</span>
+        </div>`).join('')}</div>` : ''}
+    `
+  }
+  todosBar.addEventListener('click', (e) => {
+    if (e.target.closest('[data-toggle-todos]')) {
+      todosExpanded = !todosExpanded
+      renderTodos()
+    }
+  })
+
+  function renderQueue() {
+    const queued = state.route.type === 'thread' && state.detail ? (state.detail.queuedMessages || []) : []
+    if (!queued.length) {
+      queueBar.classList.add('hidden')
+      queueBar.innerHTML = ''
+      return
+    }
+    queueBar.classList.remove('hidden')
+    queueBar.innerHTML = queued.map((q) => `
+      <div class="queue-pill">
+        <span class="queue-badge">Queued${q.turnMode === 'plan' ? ' · Plan' : ''}</span>
+        <span class="queue-text truncate">${esc(q.text || `${q.attachmentsCount} image(s)`)}</span>
+        <button type="button" class="icon-btn xs" data-cancel-q="${esc(q.id)}" title="Remove queued message" aria-label="Remove queued message">${icon('x')}</button>
+      </div>
+    `).join('')
+  }
+  queueBar.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-cancel-q]')
+    if (btn && state.activeThreadId) cancelQueuedMessage(state.activeThreadId, btn.dataset.cancelQ)
+  })
+
+  // ── Multimodal image attachments (paste / drop / file picker) ──
+  function addImageFiles(fileList) {
+    const files = Array.from(fileList || []).filter((f) => f && f.type && f.type.startsWith('image/'))
+    if (!files.length) return
+    for (const file of files) {
+      if (pendingImages.length >= MAX_ATTACH_IMAGES) {
+        toast(`Up to ${MAX_ATTACH_IMAGES} images per message`, 'info')
+        break
+      }
+      if (file.size > MAX_IMAGE_BYTES) {
+        toast(`${file.name || 'Image'} exceeds 6 MB limit`, 'error')
+        continue
+      }
+      const reader = new FileReader()
+      reader.onload = () => {
+        const result = String(reader.result || '')
+        const comma = result.indexOf(',')
+        if (comma < 0) return
+        const base64 = result.slice(comma + 1)
+        pendingImages.push({
+          id: Math.random().toString(36).slice(2, 10),
+          mimeType: file.type || 'image/png',
+          dataBase64: base64,
+          name: file.name || 'screenshot.png',
+        })
+        renderChips()
+        renderSendState()
+      }
+      reader.readAsDataURL(file)
+    }
+  }
+
+  ta.addEventListener('paste', (e) => {
+    const items = e.clipboardData?.items
+    if (!items) return
+    const imgs = []
+    for (const it of items) {
+      if (it.kind === 'file' && it.type.startsWith('image/')) {
+        const f = it.getAsFile()
+        if (f) imgs.push(f)
+      }
+    }
+    if (imgs.length) {
+      e.preventDefault()
+      addImageFiles(imgs)
+    }
+  })
+
+  form.addEventListener('dragover', (e) => {
+    if (e.dataTransfer?.types?.includes('Files')) {
+      e.preventDefault()
+      form.classList.add('is-dragover')
+    }
+  })
+  form.addEventListener('dragleave', () => form.classList.remove('is-dragover'))
+  form.addEventListener('drop', (e) => {
+    form.classList.remove('is-dragover')
+    if (e.dataTransfer?.files?.length) {
+      const imgs = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith('image/'))
+      if (imgs.length) {
+        e.preventDefault()
+        addImageFiles(imgs)
+      }
+    }
+  })
+  imageInput.addEventListener('change', () => {
+    addImageFiles(imageInput.files)
+    imageInput.value = ''
+  })
+
+  // ── Inline fuzzy @file and $skill autocomplete ──
+  function closeMention() {
+    clearTimeout(mentionState.timer)
+    mentionState.open = false
+    mentionState.items = []
+    mentionPop.classList.add('hidden')
+    mentionPop.innerHTML = ''
+  }
+
+  function renderMentionPop() {
+    if (!mentionState.open || !mentionState.items.length) {
+      mentionPop.classList.add('hidden')
+      return
+    }
+    mentionPop.classList.remove('hidden')
+    const head = mentionState.kind === '@' ? 'Workspace files' : 'Skills'
+    mentionPop.innerHTML = `<div class="mention-head">${esc(head)}</div>` +
+      mentionState.items.map((it, i) => `
+        <button type="button" class="mention-item${i === mentionState.idx ? ' active' : ''}" data-mi="${i}" role="option" aria-selected="${i === mentionState.idx}">
+          ${icon(mentionState.kind === '@' ? 'file-text' : 'sparkles', 'ti-sm')}
+          <span class="mention-primary truncate">${esc(it.label)}</span>
+          ${it.sub ? `<span class="mention-sub truncate">${esc(it.sub)}</span>` : ''}
+        </button>`).join('')
+    mentionPop.querySelector('.mention-item.active')?.scrollIntoView({ block: 'nearest' })
+  }
+
+  function applyMention(idx) {
+    const it = mentionState.items[idx]
+    if (!it) return
+    const end = ta.selectionStart ?? ta.value.length
+    const token = mentionState.kind === '@'
+      ? `@${/\s/.test(it.insert) ? `"${it.insert}"` : it.insert} `
+      : `$${it.insert} `
+    ta.value = ta.value.slice(0, mentionState.start) + token + ta.value.slice(end)
+    const pos = mentionState.start + token.length
+    drafts.set(currentKey, ta.value)
+    closeMention()
+    grow()
+    ta.focus()
+    ta.setSelectionRange(pos, pos)
+  }
+
+  mentionPop.addEventListener('pointerdown', (e) => {
+    const b = e.target.closest('[data-mi]')
+    if (!b) return
+    e.preventDefault()
+    applyMention(Number(b.dataset.mi))
+  })
+
+  function updateMentionTrigger() {
+    const pos = ta.selectionStart ?? 0
+    if (pos !== (ta.selectionEnd ?? 0)) { closeMention(); return }
+    const before = ta.value.slice(0, pos)
+    const m = before.match(/(?:^|\s)([@$])([^\s@$"']*)$/)
+    if (!m) { closeMention(); return }
+    const kind = m[1]
+    const query = m[2] || ''
+    const start = pos - query.length - 1
+    mentionState.kind = kind
+    mentionState.start = start
+    mentionState.query = query
+    mentionState.idx = 0
+    const seq = ++mentionState.seq
+    clearTimeout(mentionState.timer)
+
+    if (kind === '$') {
+      mentionState.timer = setTimeout(async () => {
+        if (!cachedSkills) {
+          try { cachedSkills = await api.skills() } catch { cachedSkills = [] }
+        }
+        if (seq !== mentionState.seq) return
+        const ql = query.toLowerCase()
+        const hits = (cachedSkills || [])
+          .filter((sk) => !ql || `${sk.name} ${sk.description}`.toLowerCase().includes(ql))
+          .slice(0, 12)
+          .map((sk) => ({ label: sk.name, sub: sk.description, insert: sk.name }))
+        if (!hits.length) { closeMention(); return }
+        mentionState.items = hits
+        mentionState.open = true
+        renderMentionPop()
+      }, 30)
+    } else {
+      const tid = state.route.type === 'thread' ? state.activeThreadId : null
+      const proj = contextProject()
+      if (!tid && !proj) { closeMention(); return }
+      mentionState.timer = setTimeout(async () => {
+        try {
+          const hits = tid
+            ? await api.threadFiles(tid, query, 14)
+            : await api.projectFiles(proj.id, query, 14)
+          if (seq !== mentionState.seq) return
+          if (!hits || !hits.length) { closeMention(); return }
+          mentionState.items = hits.map((f) => {
+            const p = f.path || ''
+            const slash = p.lastIndexOf('/')
+            return {
+              label: slash >= 0 ? p.slice(slash + 1) : p,
+              sub: slash >= 0 ? p.slice(0, slash) : '',
+              insert: p,
+            }
+          })
+          mentionState.open = true
+          renderMentionPop()
+        } catch {
+          if (seq === mentionState.seq) closeMention()
+        }
+      }, 65)
+    }
+  }
 
   // ── Textarea ──
   function grow() {
@@ -143,10 +409,39 @@ export function mountComposer({ heroSlot, dockSlot }) {
   ta.addEventListener('input', () => {
     drafts.set(currentKey, ta.value)
     grow()
+    updateMentionTrigger()
     frame('ctx-ring', renderContext)
+  })
+  ta.addEventListener('blur', () => {
+    setTimeout(() => { if (document.activeElement !== ta) closeMention() }, 120)
   })
   ta.addEventListener('keydown', (e) => {
     if (e.isComposing || e.keyCode === 229) return
+    if (mentionState.open && mentionState.items.length) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        mentionState.idx = (mentionState.idx + 1) % mentionState.items.length
+        renderMentionPop()
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        mentionState.idx = (mentionState.idx - 1 + mentionState.items.length) % mentionState.items.length
+        renderMentionPop()
+        return
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+        e.preventDefault()
+        applyMention(mentionState.idx)
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        closeMention()
+        return
+      }
+    }
     if (e.key !== 'Enter') return
     const modEnter = state.settings?.sendKey === 'mod-enter'
     if (modEnter) {
@@ -163,20 +458,39 @@ export function mountComposer({ heroSlot, dockSlot }) {
   form.addEventListener('submit', (e) => { e.preventDefault(); submit() })
 
   async function submit() {
+    closeMention()
     const text = ta.value
-    if (!text.trim() || state.sending || isRunning()) return
+    const hasImages = pendingImages.length > 0
+    if ((!text.trim() && !hasImages) || state.sending) return
+    const runningNow = state.route.type === 'thread' && isRunning()
+    const attachments = pendingImages.map((img) => ({
+      kind: 'image',
+      mimeType: img.mimeType,
+      dataBase64: img.dataBase64,
+      name: img.name,
+    }))
+    const turnMode = state.draft.turnMode || 'normal'
     const keyAtSend = currentKey
+    const prevImages = pendingImages.slice()
     ta.value = ''
+    pendingImages = []
     drafts.delete(keyAtSend)
+    renderChips()
     grow()
     let restoreKey = keyAtSend
-    const ok = await send(text, (id) => { restoreKey = `t:${id}` })
+    const ok = await send(text, (id) => { restoreKey = `t:${id}` }, {
+      attachments,
+      turnMode,
+      queueIfRunning: runningNow,
+    })
     if (!ok) {
       const newer = drafts.get(restoreKey)
       const restored = newer ? `${text}\n${newer}` : text
       drafts.set(restoreKey, restored)
       if (currentKey === restoreKey) {
         ta.value = restored
+        pendingImages = prevImages
+        renderChips()
         grow()
       }
     }
@@ -525,12 +839,14 @@ export function mountComposer({ heroSlot, dockSlot }) {
     const inThread = state.route.type === 'thread'
     const wtOn = !inThread && state.draft.createWorktree
     box.innerHTML = `
+      <button type="button" class="menu-item" data-q="image">${icon('palette')}<span class="grow">Attach screenshot / image<span class="sub">Or paste directly with Ctrl+V</span></span></button>
       <button type="button" class="menu-item" data-q="attach">${icon('paperclip')}<span class="grow">Attach file path<span class="sub">Reference a file with @path</span></span></button>
       <button type="button" class="menu-item" data-q="worktree">${icon('git-branch')}<span class="grow">${inThread ? 'New worktree thread' : 'Create worktree'}<span class="sub">${inThread ? 'Branch off into an isolated git worktree' : 'Run this thread in its own git worktree'}</span></span>${wtOn ? icon('check', 'check') : ''}</button>
-      <button type="button" class="menu-item" data-q="slash">${icon('slash')}<span class="grow">Insert slash command<span class="sub">/plan, /review, /test…</span></span>${icon('chevron-right')}</button>`
+      <button type="button" class="menu-item" data-q="slash">${icon('slash')}<span class="grow">Insert slash command<span class="sub">/handoff, /plan, /review, /test…</span></span>${icon('chevron-right')}</button>`
     box.addEventListener('click', (e) => {
       const q = e.target.closest('[data-q]')?.dataset.q
-      if (q === 'attach') showAttach(box)
+      if (q === 'image') { closePopover(); imageInput.click() }
+      else if (q === 'attach') showAttach(box)
       else if (q === 'slash') showSlash(box)
       else if (q === 'worktree') {
         closePopover()
@@ -616,11 +932,24 @@ export function mountComposer({ heroSlot, dockSlot }) {
 
   function renderChips() {
     const inThread = state.route.type === 'thread'
-    chips.innerHTML = !inThread && state.draft.createWorktree
-      ? `<span class="chip">${icon('git-branch')}New worktree<button type="button" aria-label="Remove worktree" data-x>${icon('x', 'ti-xs')}</button></span>`
-      : ''
-    const x = chips.querySelector('[data-x]')
-    if (x) x.addEventListener('click', () => { state.draft.createWorktree = false; renderChips() })
+    const parts = []
+    if (!inThread && state.draft.createWorktree) {
+      parts.push(`<span class="chip">${icon('git-branch')}New worktree<button type="button" aria-label="Remove worktree" data-x-wt>${icon('x', 'ti-xs')}</button></span>`)
+    }
+    for (const img of pendingImages) {
+      const src = `data:${img.mimeType};base64,${img.dataBase64}`
+      parts.push(`<span class="chip chip-img" title="${esc(img.name)}"><img src="${src}" alt="${esc(img.name)}" /><span class="truncate">${esc(img.name)}</span><button type="button" aria-label="Remove image" data-x-img="${esc(img.id)}">${icon('x', 'ti-xs')}</button></span>`)
+    }
+    chips.innerHTML = parts.join('')
+    const xWt = chips.querySelector('[data-x-wt]')
+    if (xWt) xWt.addEventListener('click', () => { state.draft.createWorktree = false; renderChips() })
+    chips.querySelectorAll('[data-x-img]').forEach((b) => {
+      b.addEventListener('click', () => {
+        pendingImages = pendingImages.filter((x) => x.id !== b.dataset.xImg)
+        renderChips()
+        renderSendState()
+      })
+    })
   }
 
   // ── Meta row: host + permission picker ──
@@ -992,10 +1321,14 @@ export function mountComposer({ heroSlot, dockSlot }) {
   // ── Render ──
   function renderSendState() {
     const running = state.route.type === 'thread' && isRunning()
+    const hasContent = !!ta.value.trim() || pendingImages.length > 0
     stopBtn.classList.toggle('hidden', !running)
-    sendBtn.classList.toggle('hidden', running)
-    sendBtn.disabled = !ta.value.trim() || state.sending || running
-    sendBtn.title = state.settings?.sendKey === 'mod-enter' ? 'Send (Ctrl+Enter)' : 'Send (Enter)'
+    // Allow queuing a follow-up while streaming whenever user types text or attaches an image!
+    sendBtn.classList.toggle('hidden', running && !hasContent)
+    sendBtn.disabled = !hasContent || state.sending
+    sendBtn.title = running
+      ? 'Queue follow-up message (runs next)'
+      : (state.settings?.sendKey === 'mod-enter' ? 'Send (Ctrl+Enter)' : 'Send (Enter)')
   }
 
   function renderControls() {
@@ -1023,6 +1356,9 @@ export function mountComposer({ heroSlot, dockSlot }) {
     permBtn.title = permDesc ? `Permission: ${fullLabel} — ${permDesc}` : `Permission: ${fullLabel}`
     permBtn.setAttribute('aria-label', `Permission mode: ${fullLabel}`)
     permBtn.innerHTML = `${icon(PERMISSION_ICON[perm] || 'shield-lock')}<span class="perm-label">${esc(shortLabel)}</span>`
+    renderPlanToggle()
+    renderTodos()
+    renderQueue()
     renderContext()
     renderSendState()
   }
@@ -1066,6 +1402,8 @@ export function mountComposer({ heroSlot, dockSlot }) {
     renderControls()
   })
   on('draft', renderControls)
+  on('todos', renderTodos)
+  on('queue', renderQueue)
   on('message:add', () => frame('ctx-ring', renderContext))
   on('message:update', () => frame('ctx-ring', renderContext))
   on('run:finished', () => frame('ctx-ring', renderContext))

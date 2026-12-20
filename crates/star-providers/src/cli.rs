@@ -14,7 +14,7 @@ use star_protocol::{
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 use crate::discovery::{ResolvedCommand, default_command, resolve_command};
-use crate::{AgentEvent, Effort, SshMcpEndpoint, TurnCtx, conversation, truncate};
+use crate::{AgentEvent, Effort, SshMcpEndpoint, TurnCtx, truncate};
 
 static LAST_AGY_MCP: OnceLock<Mutex<Option<(String, String)>>> = OnceLock::new();
 
@@ -194,6 +194,7 @@ pub(crate) async fn run_cli(ctx: &TurnCtx, spec: CliSpec, mut parser: Box<dyn Li
         .spawn()
         .map_err(|e| anyhow!("failed to start {} ({}): {e}", spec.label, spec.resolved.program.display()))?;
     let pid = child.id();
+    let mut job_guard = pid.and_then(|p| star_workspace::JobGuard::attach(p).ok());
 
     if let (Some(input), Some(mut stdin)) = (spec.stdin, child.stdin.take()) {
         tokio::spawn(async move {
@@ -223,6 +224,9 @@ pub(crate) async fn run_cli(ctx: &TurnCtx, spec: CliSpec, mut parser: Box<dyn Li
         let read = tokio::select! {
             biased;
             _ = ctx.cancelled() => {
+                if let Some(mut job) = job_guard.take() {
+                    job.terminate();
+                }
                 kill_tree(pid, &mut child).await;
                 forward(parser.finish(), &mut failure);
                 return Ok(());
@@ -249,6 +253,9 @@ pub(crate) async fn run_cli(ctx: &TurnCtx, spec: CliSpec, mut parser: Box<dyn Li
     let status = tokio::select! {
         biased;
         _ = ctx.cancelled() => {
+            if let Some(mut job) = job_guard.take() {
+                job.terminate();
+            }
             kill_tree(pid, &mut child).await;
             return Ok(());
         }
@@ -311,9 +318,14 @@ pub(crate) fn cli_prompt(ctx: &TurnCtx, max_len: usize) -> String {
             )
         })
         .unwrap_or_default();
-    let prefix = format!("{ssh_prefix}{custom_prefix}");
+    let plan_prefix = if ctx.req.turn_mode == star_protocol::TurnMode::Plan {
+        "<plan_mode>\nYou are in read-only PLAN MODE. Do NOT modify files or run mutating commands; explore and produce a concrete step-by-step plan for user approval.\n</plan_mode>\n\n"
+    } else {
+        ""
+    };
+    let prefix = format!("{plan_prefix}{ssh_prefix}{custom_prefix}");
 
-    let conv = conversation(&ctx.req.history, &ctx.req.user_prompt);
+    let conv = ctx.conversation();
     let (current, prior) = conv.split_last().expect("conversation always has the prompt");
     if prior.is_empty() {
         return format!("{prefix}{}", current.1);

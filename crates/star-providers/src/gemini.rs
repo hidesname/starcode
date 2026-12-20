@@ -4,9 +4,10 @@
 use anyhow::{Result, anyhow, bail};
 use futures_util::StreamExt;
 use serde_json::{Map, Value, json};
-use star_protocol::MessageRole;
+use star_protocol::{MessageAttachment, MessageRole};
 
 use crate::sse::SseParser;
+use crate::stuck_detector::{StuckDetector, StuckVerdict};
 use crate::tools::{execute_tool_batch, tool_specs_for};
 use crate::{AgentEvent, Effort, TurnCtx, api_error_message, system_prompt};
 
@@ -97,9 +98,11 @@ impl StreamAcc {
     }
 }
 
-pub(crate) fn initial_contents(conv: Vec<(MessageRole, String)>) -> Vec<Value> {
+pub(crate) fn initial_contents_multimodal(
+    conv: Vec<(MessageRole, String, Vec<MessageAttachment>)>,
+) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::new();
-    for (role, text) in conv {
+    for (role, text, attachments) in conv {
         let role = match role {
             MessageRole::User => "user",
             MessageRole::Assistant => "model",
@@ -108,15 +111,39 @@ pub(crate) fn initial_contents(conv: Vec<(MessageRole, String)>) -> Vec<Value> {
         if out.is_empty() && role == "model" {
             continue;
         }
+        let mut parts = Vec::new();
+        if role == "user" {
+            for att in attachments {
+                if let MessageAttachment::Image { mime_type, data_base64, .. } = att {
+                    parts.push(json!({
+                        "inlineData": {
+                            "mimeType": mime_type,
+                            "data": data_base64
+                        }
+                    }));
+                }
+            }
+        }
+        if !text.is_empty() {
+            parts.push(json!({"text": text}));
+        }
+        if parts.is_empty() {
+            continue;
+        }
         if let Some(last) = out.last_mut() {
             if last["role"] == role {
-                last["parts"].as_array_mut().unwrap().push(json!({"text": text}));
+                last["parts"].as_array_mut().unwrap().extend(parts);
                 continue;
             }
         }
-        out.push(json!({"role": role, "parts": [{"text": text}]}));
+        out.push(json!({"role": role, "parts": parts}));
     }
     out
+}
+
+#[cfg(test)]
+pub(crate) fn initial_contents(conv: Vec<(MessageRole, String)>) -> Vec<Value> {
+    initial_contents_multimodal(conv.into_iter().map(|(r, t)| (r, t, vec![])).collect())
 }
 
 pub(crate) fn stream_url(base: &str, model: &str) -> String {
@@ -152,16 +179,21 @@ pub(crate) async fn run(ctx: &TurnCtx) -> Result<()> {
     let key = ctx.api_key().ok_or_else(|| anyhow!("Gemini API key is not set for '{}'", ctx.req.provider.name))?;
     let base = ctx.base_url().unwrap_or_else(|| "https://generativelanguage.googleapis.com".into());
     let url = stream_url(&base, &ctx.req.model_id);
-    let mut contents = initial_contents(ctx.conversation());
+    let mut contents = initial_contents_multimodal(ctx.conversation_multimodal());
     let decls: Vec<Value> = tool_specs_for(ctx)
         .into_iter()
         .map(|t| json!({"name": t.name, "description": t.description, "parameters": t.parameters}))
         .collect();
     let thinking = thinking_config(ctx);
+    let mut stuck = StuckDetector::new(MAX_STEPS);
     let (mut in_tok, mut out_tok) = (0u64, 0u64);
 
     for step in 0..MAX_STEPS {
         if ctx.is_cancelled() {
+            break;
+        }
+        if let StuckVerdict::Abort(reason) = stuck.record_step_boundary() {
+            ctx.emit(AgentEvent::TextDelta(format!("\n\n[{reason}]")));
             break;
         }
         let mut body = json!({
@@ -237,7 +269,15 @@ pub(crate) async fn run(ctx: &TurnCtx) -> Result<()> {
             .collect();
         let outcomes = execute_tool_batch(ctx, &batch).await;
         let mut responses = Vec::new();
-        for ((id, name, _), outcome) in acc.calls.iter().zip(outcomes.into_iter()) {
+        let mut stuck_hint: Option<String> = None;
+        let mut stuck_abort: Option<String> = None;
+        for ((id, name, args), outcome) in acc.calls.iter().zip(outcomes.into_iter()) {
+            let args_s = args.to_string();
+            match stuck.record_tool_outcome(name, &args_s, &outcome.output, outcome.is_error) {
+                StuckVerdict::Warn(h) => stuck_hint = Some(h),
+                StuckVerdict::Abort(r) => stuck_abort = Some(r),
+                StuckVerdict::Ok => {}
+            }
             let key_name = if outcome.is_error { "error" } else { "output" };
             let mut fr = json!({"name": name, "response": {key_name: outcome.output}});
             if let Some(id) = id {
@@ -245,7 +285,14 @@ pub(crate) async fn run(ctx: &TurnCtx) -> Result<()> {
             }
             responses.push(json!({"functionResponse": fr}));
         }
+        if let Some(hint) = stuck_hint {
+            responses.push(json!({"text": hint}));
+        }
         contents.push(json!({"role": "user", "parts": responses}));
+        if let Some(reason) = stuck_abort {
+            ctx.emit(AgentEvent::TextDelta(format!("\n\n[{reason}]")));
+            break;
+        }
     }
     Ok(())
 }

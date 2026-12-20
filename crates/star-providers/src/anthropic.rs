@@ -4,9 +4,10 @@
 use anyhow::{Result, anyhow, bail};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
-use star_protocol::MessageRole;
+use star_protocol::{MessageAttachment, MessageRole};
 
 use crate::sse::SseParser;
+use crate::stuck_detector::{StuckDetector, StuckVerdict};
 use crate::tools::{execute_tool_batch, parse_tool_args, tool_specs_for};
 use crate::{AgentEvent, Effort, TurnCtx, api_error_message, system_prompt};
 
@@ -197,10 +198,12 @@ impl MessageAcc {
     }
 }
 
-/// Merge history into alternating user/assistant turns starting with `user`.
-pub(crate) fn initial_messages(conv: Vec<(MessageRole, String)>) -> Vec<Value> {
-    let mut merged: Vec<(&'static str, String)> = Vec::new();
-    for (role, text) in conv {
+/// Merge history into alternating user/assistant turns starting with `user`, preserving image blocks.
+pub(crate) fn initial_messages_multimodal(
+    conv: Vec<(MessageRole, String, Vec<MessageAttachment>)>,
+) -> Vec<Value> {
+    let mut merged: Vec<(&'static str, Vec<Value>)> = Vec::new();
+    for (role, text, attachments) in conv {
         let role = match role {
             MessageRole::User => "user",
             MessageRole::Assistant => "assistant",
@@ -209,15 +212,64 @@ pub(crate) fn initial_messages(conv: Vec<(MessageRole, String)>) -> Vec<Value> {
         if merged.is_empty() && role == "assistant" {
             continue;
         }
-        match merged.last_mut() {
-            Some((r, t)) if *r == role => {
-                t.push_str("\n\n");
-                t.push_str(&text);
+        let mut blocks = Vec::new();
+        if role == "user" {
+            for att in attachments {
+                if let MessageAttachment::Image { mime_type, data_base64, .. } = att {
+                    blocks.push(json!({
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": mime_type,
+                            "data": data_base64
+                        }
+                    }));
+                }
             }
-            _ => merged.push((role, text)),
+        }
+        if !text.is_empty() {
+            blocks.push(json!({"type": "text", "text": text}));
+        }
+        if blocks.is_empty() {
+            continue;
+        }
+        match merged.last_mut() {
+            Some((r, existing)) if *r == role => {
+                // Merge adjacent plain text blocks cleanly
+                if blocks.len() == 1
+                    && existing.len() == 1
+                    && existing[0]["type"] == "text"
+                    && blocks[0]["type"] == "text"
+                {
+                    let combined = format!(
+                        "{}\n\n{}",
+                        existing[0]["text"].as_str().unwrap_or(""),
+                        blocks[0]["text"].as_str().unwrap_or("")
+                    );
+                    existing[0]["text"] = Value::String(combined);
+                } else {
+                    existing.extend(blocks);
+                }
+            }
+            _ => merged.push((role, blocks)),
         }
     }
-    merged.into_iter().map(|(r, t)| json!({"role": r, "content": t})).collect()
+    merged
+        .into_iter()
+        .map(|(r, blocks)| {
+            if blocks.len() == 1 && blocks[0]["type"] == "text" {
+                json!({"role": r, "content": blocks[0]["text"]})
+            } else {
+                json!({"role": r, "content": blocks})
+            }
+        })
+        .collect()
+}
+
+/// Merge history into alternating user/assistant turns starting with `user`.
+#[cfg(test)]
+pub(crate) fn initial_messages(conv: Vec<(MessageRole, String)>) -> Vec<Value> {
+    initial_messages_multimodal(conv.into_iter().map(|(r, t)| (r, t, vec![])).collect())
 }
 
 fn thinking_budget(ctx: &TurnCtx) -> Option<u64> {
@@ -249,16 +301,21 @@ pub(crate) async fn run(ctx: &TurnCtx) -> Result<()> {
     let key = ctx.api_key().ok_or_else(|| anyhow!("Anthropic API key is not set for '{}'", ctx.req.provider.name))?;
     let base = ctx.base_url().unwrap_or_else(|| "https://api.anthropic.com".into());
     let url = messages_url(&base);
-    let mut messages = initial_messages(ctx.conversation());
+    let mut messages = initial_messages_multimodal(ctx.conversation_multimodal());
     let tools: Vec<Value> = tool_specs_for(ctx)
         .into_iter()
         .map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.parameters}))
         .collect();
     let budget = thinking_budget(ctx);
+    let mut stuck = StuckDetector::new(MAX_STEPS);
     let (mut in_tok, mut out_tok) = (0u64, 0u64);
 
     for _ in 0..MAX_STEPS {
         if ctx.is_cancelled() {
+            break;
+        }
+        if let StuckVerdict::Abort(reason) = stuck.record_step_boundary() {
+            ctx.emit(AgentEvent::TextDelta(format!("\n\n[{reason}]")));
             break;
         }
         let mut body = json!({
@@ -347,7 +404,9 @@ pub(crate) async fn run(ctx: &TurnCtx) -> Result<()> {
             .collect();
         let mut outcomes = execute_tool_batch(ctx, &valid).await.into_iter();
         let mut results = Vec::new();
-        for ((id, _, _), err) in uses.into_iter().zip(errs.into_iter()) {
+        let mut stuck_hint: Option<String> = None;
+        let mut stuck_abort: Option<String> = None;
+        for ((id, name, input_json), err) in uses.into_iter().zip(errs.into_iter()) {
             if ctx.is_cancelled() {
                 return Ok(());
             }
@@ -361,6 +420,11 @@ pub(crate) async fn run(ctx: &TurnCtx) -> Result<()> {
                     (o.is_error, o.output)
                 }
             };
+            match stuck.record_tool_outcome(&name, &input_json, &output, is_error) {
+                StuckVerdict::Warn(h) => stuck_hint = Some(h),
+                StuckVerdict::Abort(r) => stuck_abort = Some(r),
+                StuckVerdict::Ok => {}
+            }
             results.push(json!({
                 "type": "tool_result",
                 "tool_use_id": id,
@@ -368,7 +432,14 @@ pub(crate) async fn run(ctx: &TurnCtx) -> Result<()> {
                 "is_error": is_error,
             }));
         }
+        if let Some(hint) = stuck_hint {
+            results.push(json!({"type": "text", "text": hint}));
+        }
         messages.push(json!({"role": "user", "content": results}));
+        if let Some(reason) = stuck_abort {
+            ctx.emit(AgentEvent::TextDelta(format!("\n\n[{reason}]")));
+            break;
+        }
         if !acc.text_ends_with_newline() {
             ctx.emit(AgentEvent::TextDelta("\n\n".into()));
         }

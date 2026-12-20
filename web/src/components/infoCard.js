@@ -2,8 +2,8 @@
 // Open in File Explorer, project scripts (add + run), model quota bars and
 // live CPU / Memory / Disk telemetry.
 
-import { state, on, setUI, contextProject, contextCwd } from '../store.js'
-import { openExplorer, fileManagerName, addScript, runTerminal } from '../actions.js'
+import { state, on, setUI, contextProject, contextCwd, isWorkspaceTrusted } from '../store.js'
+import { openExplorer, fileManagerName, addScript, runTerminal, setWorkspaceTrusted } from '../actions.js'
 import { icon, esc, toast } from '../util.js'
 
 export function mountInfoCard(root) {
@@ -14,7 +14,10 @@ export function mountInfoCard(root) {
     if (!b) return
     const act = b.dataset.act
     if (act === 'explorer') openExplorer(contextCwd())
-    else if (act === 'add-script') {
+    else if (act === 'toggle-trust') {
+      const cwd = contextCwd()
+      if (cwd) await setWorkspaceTrusted(cwd, !isWorkspaceTrusted(cwd))
+    } else if (act === 'add-script') {
       if (!contextProject()) { toast('Open a project thread to add scripts'); return }
       addingScript = !addingScript
       render()
@@ -104,10 +107,13 @@ export function mountInfoCard(root) {
 
     root.classList.remove('hidden')
     const p = contextProject()
+    const cwd = contextCwd()
+    const trusted = cwd ? isWorkspaceTrusted(cwd) : false
     const showHost = state.settings ? state.settings.showHostTelemetry !== false : true
     root.innerHTML = `<div class="ic">
       <div class="ic-row host" title="${esc(state.host?.os || '')}">${icon('device-desktop')}<span class="grow truncate">${esc(state.host?.hostname || 'Local host')}</span></div>
-      <button type="button" class="ic-row" data-act="explorer" title="${esc(contextCwd() || 'Open the workspace folder')}">${icon('folder-open')}<span class="grow truncate">Open in ${esc(fileManagerName())}</span></button>
+      <button type="button" class="ic-row" data-act="explorer" title="${esc(cwd || 'Open the workspace folder')}">${icon('folder-open')}<span class="grow truncate">Open in ${esc(fileManagerName())}</span></button>
+      ${cwd ? `<button type="button" class="ic-row" data-act="toggle-trust" title="${trusted ? 'Project rules & skills are trusted for this folder (click to revoke)' : 'Click to trust project rules (AGENTS.md / CLAUDE.md / skills)'}">${icon(trusted ? 'circle-check' : 'shield-lock')}<span class="grow truncate">${trusted ? 'Workspace trusted' : 'Trust workspace rules'}</span><span class="badge ${trusted ? 'ok' : ''}">${trusted ? 'On' : 'Off'}</span></button>` : ''}
       <button type="button" class="ic-row quiet" data-act="add-script" ${p ? '' : 'title="Open a project thread to add scripts"'}>${icon('plus')}<span class="grow truncate">Add project script</span></button>
       ${scriptsBlock()}
       <div class="ic-sep"></div>
@@ -147,6 +153,7 @@ export function mountInfoCard(root) {
   on('providers', render)
   on('settings', render)
   on('projects', render)
+  on('trust', render)
   on('route', () => { addingScript = false; render() })
   on('active', render)
 

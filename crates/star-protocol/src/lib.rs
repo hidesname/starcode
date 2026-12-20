@@ -493,6 +493,112 @@ pub struct ApprovalRequest {
     pub created_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum TurnMode {
+    #[default]
+    Normal,
+    Plan,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum MessageAttachment {
+    #[serde(rename_all = "camelCase")]
+    Image {
+        mime_type: String,
+        data_base64: String,
+        #[serde(default)]
+        name: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    FileRef {
+        path: String,
+        #[serde(default)]
+        start_line: Option<u32>,
+        #[serde(default)]
+        end_line: Option<u32>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum TodoStatus {
+    #[default]
+    Pending,
+    InProgress,
+    Completed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TodoItem {
+    pub id: String,
+    pub content: String,
+    #[serde(default)]
+    pub status: TodoStatus,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedMessageView {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub turn_mode: TurnMode,
+    #[serde(default)]
+    pub attachments_count: usize,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum RewindMode {
+    CodeOnly,
+    ConversationOnly,
+    #[default]
+    Both,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RewindThreadRequest {
+    pub checkpoint_id: String,
+    #[serde(default)]
+    pub mode: RewindMode,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForkThreadRequest {
+    pub message_id: MessageId,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceTrustStatus {
+    pub path: String,
+    pub trusted: bool,
+    #[serde(default)]
+    pub rule_files: Vec<String>,
+    #[serde(default)]
+    pub skill_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetWorkspaceTrustRequest {
+    pub path: String,
+    pub trusted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceFileEntry {
+    pub path: String,
+    pub score: i32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
@@ -513,6 +619,14 @@ pub struct ChatMessage {
     pub duration_ms: Option<u64>,
     #[serde(default)]
     pub tokens_per_sec: Option<f64>,
+    #[serde(default)]
+    pub attachments: Vec<MessageAttachment>,
+    #[serde(default)]
+    pub parent_id: Option<MessageId>,
+    #[serde(default)]
+    pub turn_mode: TurnMode,
+    #[serde(default)]
+    pub is_compaction: bool,
     pub created_at: String,
 }
 
@@ -524,6 +638,8 @@ pub struct Checkpoint {
     pub run_id: RunId,
     pub label: String,
     pub git_ref: Option<String>,
+    #[serde(default)]
+    pub message_id: Option<MessageId>,
     pub created_at: String,
 }
 
@@ -534,6 +650,10 @@ pub struct ThreadDetail {
     pub messages: Vec<ChatMessage>,
     pub approvals: Vec<ApprovalRequest>,
     pub checkpoints: Vec<Checkpoint>,
+    #[serde(default)]
+    pub todos: Vec<TodoItem>,
+    #[serde(default)]
+    pub queued_messages: Vec<QueuedMessageView>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -793,6 +913,8 @@ pub struct BootstrapSnapshot {
     pub settings: AppSettings,
     #[serde(default)]
     pub ssh_hosts: Vec<SshHostView>,
+    #[serde(default)]
+    pub trusted_workspaces: Vec<String>,
 }
 
 /// Real-time events streamed from the Rust daemon to connected clients over `/ws`.
@@ -855,6 +977,20 @@ pub enum ServerEvent {
     },
     CheckpointAdded {
         checkpoint: Checkpoint,
+    },
+    TodosUpdated {
+        thread_id: ThreadId,
+        todos: Vec<TodoItem>,
+    },
+    QueueUpdated {
+        thread_id: ThreadId,
+        queued: Vec<QueuedMessageView>,
+    },
+    TrustedWorkspacesUpdated {
+        paths: Vec<String>,
+    },
+    ThreadRewound {
+        thread_id: ThreadId,
     },
     RunFinished {
         thread_id: ThreadId,
@@ -938,6 +1074,12 @@ pub struct SendMessageRequest {
     pub text: String,
     pub model_selection: Option<ModelSelection>,
     pub permission_mode: Option<PermissionMode>,
+    #[serde(default)]
+    pub attachments: Vec<MessageAttachment>,
+    #[serde(default)]
+    pub turn_mode: TurnMode,
+    #[serde(default)]
+    pub queue_if_running: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1185,6 +1327,14 @@ pub struct ConnectorItem {
     /// `"star-code"` | `"claude"` | `"antigravity"`
     pub source: String,
     pub editable: bool,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub tool_count: u32,
+    #[serde(default)]
+    pub tool_names: Vec<String>,
+    #[serde(default)]
+    pub status_detail: Option<String>,
     pub created_at: String,
 }
 

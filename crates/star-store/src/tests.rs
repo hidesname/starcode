@@ -37,6 +37,10 @@ fn msg(thread_id: &str, role: MessageRole, text: &str) -> ChatMessage {
         cost_usd: None,
         duration_ms: None,
         tokens_per_sec: None,
+        attachments: vec![],
+        parent_id: None,
+        turn_mode: TurnMode::Normal,
+        is_compaction: false,
         created_at: String::new(),
     }
 }
@@ -381,6 +385,7 @@ fn checkpoints_and_thread_detail_and_cascade() {
             run_id: "run-1".into(),
             label: "Before run".into(),
             git_ref: Some("abc123".into()),
+            message_id: None,
             created_at: String::new(),
         })
         .unwrap();
@@ -630,4 +635,49 @@ fn extended_settings_round_trip_and_legacy_compat() {
     assert!(!saved.enable_ssh_tools);
     assert_eq!(saved.custom_instructions, "Prefer concise Rust");
     assert_eq!(saved.sidebar_nav_items, vec!["prs", "ssh"]);
+}
+
+#[test]
+fn trusted_workspaces_attachments_rewind_and_fork() {
+    let s = store();
+    assert!(!s.is_workspace_trusted("C:/dev/star").unwrap());
+    let list = s.set_workspace_trusted("C:\\dev\\star\\", true).unwrap();
+    assert_eq!(list.len(), 1);
+    assert!(s.is_workspace_trusted("C:/dev/star").unwrap());
+    let list2 = s.set_workspace_trusted("C:/dev/star", false).unwrap();
+    assert!(list2.is_empty());
+    assert!(!s.is_workspace_trusted("C:/dev/star").unwrap());
+
+    let t = thread(&s, None);
+    let mut m1 = msg(&t.id, MessageRole::User, "first");
+    m1.attachments = vec![MessageAttachment::Image {
+        mime_type: "image/png".into(),
+        data_base64: "AAAA".into(),
+        name: Some("screen.png".into()),
+    }];
+    m1.turn_mode = TurnMode::Plan;
+    let m1 = s.add_message(&m1).unwrap();
+    let m2 = s.add_message(&msg(&t.id, MessageRole::Assistant, "plan reply")).unwrap();
+    let m3 = s.add_message(&msg(&t.id, MessageRole::User, "execute")).unwrap();
+    let _m4 = s.add_message(&msg(&t.id, MessageRole::Assistant, "done")).unwrap();
+
+    // Verify attachments & turn_mode persisted.
+    let loaded_m1 = s.get_message(&m1.id).unwrap();
+    assert_eq!(loaded_m1.attachments.len(), 1);
+    assert_eq!(loaded_m1.turn_mode, TurnMode::Plan);
+
+    // Fork at m2: new thread has 2 messages, original still has 4.
+    let forked = s.fork_thread_at_message(&t.id, &m2.id).unwrap();
+    assert_ne!(forked.summary.id, t.id);
+    assert!(forked.summary.title.ends_with("(fork)"));
+    assert_eq!(forked.messages.len(), 2);
+    assert_eq!(forked.messages[0].attachments.len(), 1);
+    assert_eq!(s.list_messages(&t.id).unwrap().len(), 4);
+
+    // Truncate original thread after m2 removes m3 and m4.
+    let removed = s.truncate_messages_after(&t.id, &m2.id).unwrap();
+    assert_eq!(removed, 2);
+    let remaining = s.list_messages(&t.id).unwrap();
+    assert_eq!(remaining.len(), 2);
+    assert!(is_not_found(&s.get_message(&m3.id).unwrap_err()));
 }

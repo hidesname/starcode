@@ -172,7 +172,7 @@ export function mountHubView(root) {
       else if (hub === 'scheduled') bucket.items = await api.scheduledTasks()
       else if (hub === 'ideas') bucket.items = await api.ideas()
       else if (hub === 'skills') bucket.items = await api.skills()
-      else if (hub === 'connectors') bucket.items = await api.connectors()
+      else if (hub === 'connectors') bucket.items = force ? await api.refreshConnectors() : await api.connectors()
       else if (hub === 'ssh') {
         bucket.items = await api.sshHosts()
         state.sshHosts = bucket.items
@@ -732,21 +732,35 @@ export function mountHubView(root) {
           ? (conn.url || '')
           : [conn.command, ...(conn.args || [])].filter(Boolean).join(' ')
         const sourceLabel = conn.source === 'star-code' ? 'Star Code' : conn.source.charAt(0).toUpperCase() + conn.source.slice(1)
+        const statusCls = conn.status === 'connected' ? 'ok' : conn.status === 'error' ? 'danger' : conn.status === 'connecting' ? 'info' : ''
+        const statusTxt = conn.status === 'connected'
+          ? `Connected · ${conn.toolCount || 0} tool${conn.toolCount === 1 ? '' : 's'}`
+          : conn.status === 'error'
+            ? 'Error'
+            : conn.status === 'connecting'
+              ? 'Connecting…'
+              : conn.enabled ? 'Ready' : 'Disabled'
+        const toolsPreview = Array.isArray(conn.toolNames) && conn.toolNames.length
+          ? `<div class="hub-chip-row" style="margin-top:6px">${conn.toolNames.slice(0, 8).map((n) => `<span class="hub-mono-tag">${esc(n)}</span>`).join('')}${conn.toolNames.length > 8 ? `<span class="muted">+${conn.toolNames.length - 8} more</span>` : ''}</div>`
+          : ''
         return `
           <article class="hub-card">
             <div class="hub-card-head">
               <div class="hub-card-id">
                 ${conn.editable
                   ? `<button type="button" class="switch" role="switch" aria-checked="${conn.enabled ? 'true' : 'false'}" data-act="conn-toggle" data-id="${esc(conn.id)}" title="${conn.enabled ? 'Disable connector' : 'Enable connector'}"></button>`
-                  : `<span class="hub-status-dot ${conn.enabled ? 'ok' : ''}" title="${conn.enabled ? 'Enabled in ' + esc(sourceLabel) : 'Disabled'}"></span>`}
+                  : `<span class="hub-status-dot ${conn.status === 'connected' ? 'ok' : conn.enabled ? 'ok' : ''}" title="${esc(statusTxt)}"></span>`}
                 <div class="min-w-0">
                   <div class="hub-card-title-row">
                     <span class="hub-card-title">${esc(conn.name)}</span>
                     <span class="badge">${esc(conn.transport.toUpperCase())}</span>
                     <span class="badge ${conn.source === 'star-code' ? 'info' : ''}">${esc(sourceLabel)}</span>
+                    <span class="badge ${statusCls}" title="${esc(conn.statusDetail || statusTxt)}">${esc(statusTxt)}</span>
                   </div>
                   ${conn.description ? `<p class="hub-card-desc">${esc(conn.description)}</p>` : ''}
+                  ${conn.status === 'error' && conn.statusDetail ? `<div class="hub-meta-line" style="color:var(--tint-danger-fg)">${esc(conn.statusDetail)}</div>` : ''}
                   ${endpoint ? `<div class="hub-meta-line"><code class="hub-endpoint">${esc(endpoint)}</code></div>` : ''}
+                  ${toolsPreview}
                 </div>
               </div>
               <div class="hub-row-actions">

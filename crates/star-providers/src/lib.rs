@@ -12,27 +12,35 @@
 //! * Exactly one terminal event: `Done` (success, or cancelled via the watch channel) or
 //!   `Error(msg)` (in which case `run_turn` also returns `Err`).
 
+use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use star_protocol::{
-    ApprovalRequest, ApprovalState, ChatMessage, MessageRole, ModelDescriptor, PermissionMode,
-    ProviderConfig, ProviderKind, ProviderView, SshHostConfig, ToolStep,
+    ApprovalRequest, ApprovalState, ChatMessage, MessageAttachment, MessageRole, ModelDescriptor,
+    PermissionMode, ProviderConfig, ProviderKind, ProviderView, SkillItem, SshHostConfig, TodoItem,
+    ToolStep, TurnMode,
 };
+use star_workspace::instructions::WorkspaceInstructions;
 use tokio::sync::{mpsc, watch};
 
 mod acp;
 mod anthropic;
 pub mod auth;
 pub mod cli;
+pub mod compaction;
 pub mod discovery;
+pub mod edit;
 mod gemini;
+pub mod mcp_client;
 mod openai;
 mod probe;
+pub mod search;
 pub mod sse;
+pub mod stuck_detector;
 pub mod tools;
 
 pub use auth::{
@@ -44,7 +52,9 @@ pub use discovery::{
     ResolvedCommand, build_provider_views_full, build_provider_views_with_auth, default_command,
     find_executable, is_local_url, resolve_command,
 };
+pub use mcp_client::{ConnectorRuntimeStatus, McpClientPool, McpToolInfo};
 pub use sse::{SseEvent, SseParser};
+pub use stuck_detector::{StuckDetector, StuckVerdict};
 
 /// Streaming event produced by a provider run.
 #[derive(Debug, Clone)]
@@ -55,6 +65,7 @@ pub enum AgentEvent {
     StepBoundary,
     ReasoningDelta(String),
     ToolStep(ToolStep),
+    TodosUpdated(Vec<TodoItem>),
     ApprovalNeeded(ApprovalRequest),
     Usage { input_tokens: Option<u64>, output_tokens: Option<u64>, cost_usd: Option<f64> },
     Done,
@@ -121,6 +132,18 @@ pub struct RunRequest {
     pub system_override: Option<String>,
     /// Optional global user custom instructions appended to the prompt.
     pub custom_instructions: Option<String>,
+    /// Multimodal attachments (e.g. pasted screenshots) for the current user prompt.
+    pub attachments: Vec<MessageAttachment>,
+    /// Normal vs read-only Plan Mode.
+    pub turn_mode: TurnMode,
+    /// Trust-gated project rules and progressive skill summaries for the current workspace.
+    pub workspace_instructions: Option<WorkspaceInstructions>,
+    /// Live MCP client pool for invoking external MCP server tools.
+    pub mcp_pool: Option<Arc<McpClientPool>>,
+    /// Data directory for Managed Tool Output Spilling (`.star-data/tool-outputs/`).
+    pub data_dir: Option<PathBuf>,
+    /// Discovered skills available to the `load_skill` tool (trust-filtered for project skills).
+    pub skills: Vec<SkillItem>,
 }
 
 /// Result of [`ProviderRunner::probe_provider`] (`POST /api/providers/{id}/test`).
@@ -228,7 +251,11 @@ impl ProviderRunner {
         gate: Arc<dyn ApprovalGate>,
         cancel: watch::Receiver<bool>,
     ) -> anyhow::Result<()> {
-        let ctx = TurnCtx { req, tx: tx.clone(), gate, cancel, http: self.http.clone() };
+        let mcp_tools = match &req.mcp_pool {
+            Some(pool) => pool.all_tools().await,
+            None => Vec::new(),
+        };
+        let ctx = TurnCtx::new(req, tx.clone(), gate, cancel, self.http.clone(), mcp_tools);
         let result = if ctx.is_cancelled() {
             Ok(())
         } else {
@@ -273,9 +300,32 @@ pub(crate) struct TurnCtx {
     pub gate: Arc<dyn ApprovalGate>,
     pub cancel: watch::Receiver<bool>,
     pub http: reqwest::Client,
+    pub read_files: Arc<edit::ReadFileTracker>,
+    pub mcp_tools: Vec<McpToolInfo>,
+    pub applied_rule_files: Mutex<HashSet<String>>,
 }
 
 impl TurnCtx {
+    pub fn new(
+        req: RunRequest,
+        tx: mpsc::UnboundedSender<AgentEvent>,
+        gate: Arc<dyn ApprovalGate>,
+        cancel: watch::Receiver<bool>,
+        http: reqwest::Client,
+        mcp_tools: Vec<McpToolInfo>,
+    ) -> Self {
+        Self {
+            req,
+            tx,
+            gate,
+            cancel,
+            http,
+            read_files: Arc::new(edit::ReadFileTracker::default()),
+            mcp_tools,
+            applied_rule_files: Mutex::new(HashSet::new()),
+        }
+    }
+
     pub fn emit(&self, ev: AgentEvent) {
         let _ = self.tx.send(ev);
     }
@@ -342,9 +392,41 @@ impl TurnCtx {
         }
     }
 
-    /// Conversation (role, text) pairs ending with the current user prompt.
+    /// Conversation (role, text) pairs from the active Context Epoch ending with the current prompt.
     pub fn conversation(&self) -> Vec<(MessageRole, String)> {
-        conversation(&self.req.history, &self.req.user_prompt)
+        let epoch = compaction::active_epoch(&self.req.history);
+        conversation(&epoch, &self.req.user_prompt)
+    }
+
+    /// Conversation `(role, text, attachments)` pairs from the active Context Epoch ending with
+    /// the current prompt + its attachments (for vision-capable providers).
+    pub fn conversation_multimodal(&self) -> Vec<(MessageRole, String, Vec<MessageAttachment>)> {
+        let epoch = compaction::active_epoch(&self.req.history);
+        let mut hist: &[ChatMessage] = &epoch;
+        let mut trailing_attachments = Vec::new();
+        if let Some(last) = hist.last() {
+            if last.role == MessageRole::User && last.text.trim() == self.req.user_prompt.trim() {
+                trailing_attachments = last.attachments.clone();
+                hist = &hist[..hist.len() - 1];
+            }
+        }
+        let mut out: Vec<(MessageRole, String, Vec<MessageAttachment>)> = hist
+            .iter()
+            .filter(|m| !m.text.trim().is_empty() || !m.attachments.is_empty())
+            .map(|m| (m.role.clone(), m.text.clone(), m.attachments.clone()))
+            .collect();
+        let current_attachments = if !self.req.attachments.is_empty() {
+            self.req.attachments.clone()
+        } else {
+            trailing_attachments
+        };
+        out.push((MessageRole::User, self.req.user_prompt.clone(), current_attachments));
+        out
+    }
+
+    /// True when the current turn is strictly read-only (research subagent OR Plan Mode).
+    pub fn is_read_only(&self) -> bool {
+        self.req.read_only_tools || self.req.turn_mode == TurnMode::Plan
     }
 }
 
@@ -434,19 +516,41 @@ pub(crate) fn system_prompt(ctx: &TurnCtx) -> String {
     let mut s = format!(
         "You are Star Code, an expert autonomous software engineering agent.\n\
          Working directory: {}\nOperating system: {}\n\n\
-         You can inspect and modify the project with the tools read_file, write_file, list_dir, \
-         run_command, web_search, and spawn_subagent. You also have built-in SSH tools \
-         (ssh_list_hosts, ssh_exec, ssh_install, ssh_read_file, ssh_write_file) to access saved \
-         remote servers, run commands, install packages, and manage remote files directly without \
-         writing ad-hoc SSH scripts. Use `spawn_subagent` whenever the user asks for a subagent \
-         or when a task benefits from delegating focused codebase research, parallel audits, or \
-         isolated work to a specialist subagent (you can call `spawn_subagent` multiple times in \
-         parallel). Relative paths are resolved against the working directory. Prefer small, \
-         verifiable steps: read before you edit, and run the project's build or tests when useful. \
-         When the task is complete, reply with a concise summary of what you did.",
+         You have high-precision tools for inspecting and editing projects:\n\
+         - `read_file`, `edit_file` (surgical search/replace with fuzzy seek & atomic multi-edits), \
+           `apply_patch` (atomic multi-file *** Begin Patch updates), `write_file` (new files/full rewrites)\n\
+         - `grep_search` (fast .gitignore-aware regex/literal search), `glob` (file discovery sorted by recent modification), `list_dir`\n\
+         - `run_command`, `web_search`, `spawn_subagent`, `update_todo_list`, `load_skill`\n\
+         - Built-in SSH tools (`ssh_list_hosts`, `ssh_exec`, `ssh_install`, `ssh_read_file`, `ssh_write_file`, `ssh_edit_file`) for saved remote servers.\n\
+         Always prefer `edit_file` or `apply_patch` over `write_file` when modifying existing files, and ALWAYS call `read_file` before `edit_file`. \
+         Use `grep_search` and `glob` instead of shelling out to grep/find. Use `update_todo_list` on multi-step tasks to keep the user updated. \
+         Use `spawn_subagent` when a task benefits from focused parallel codebase research or audits. \
+         Relative paths resolve against the working directory. Verify edits with builds/tests when useful, and reply with a concise summary.",
         ctx.cwd().display(),
         std::env::consts::OS
     );
+    if ctx.req.turn_mode == TurnMode::Plan {
+        s.push_str(
+            "\n\n<plan_mode>\n\
+             You are currently in **Plan Mode** (strictly read-only). File-editing and mutating shell tools are disabled.\n\
+             Explore the codebase with read-only tools, clarify assumptions, and output a clear, concrete, step-by-step implementation plan \
+             listing exact file paths, key design decisions, and verification steps. Once the user approves your plan, you will execute it.\n\
+             </plan_mode>",
+        );
+    }
+    if let Some(wi) = &ctx.req.workspace_instructions {
+        if let Some(block) = wi.render_system_block() {
+            s.push_str("\n\n");
+            s.push_str(&block);
+        }
+    }
+    if ctx.mcp_tools.len() > mcp_client::TOOL_DEFER_THRESHOLD {
+        s.push_str(&format!(
+            "\n\n<mcp_tools>\n{} external MCP tools are connected (deferred to keep context lean). \
+             Call `mcp_search_tools` to find relevant MCP tools and `mcp_call_tool` to invoke them.\n</mcp_tools>",
+            ctx.mcp_tools.len()
+        ));
+    }
     if !ctx.req.ssh_hosts.is_empty() {
         s.push_str("\n\nConfigured SSH servers (pass `host` by name, id, or user@host to SSH tools):");
         for h in &ctx.req.ssh_hosts {

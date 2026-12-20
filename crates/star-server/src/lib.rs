@@ -211,6 +211,12 @@ pub async fn start_server(opts: ServerOptions) -> anyhow::Result<RunningServer> 
         auth_state.refresh_all_provider_auth().await;
     });
 
+    // Non-blocking startup sync of enabled external MCP connectors into the live client pool.
+    let mcp_state = state.clone();
+    tokio::spawn(async move {
+        mcp_state.sync_mcp_connectors().await;
+    });
+
     // Lightweight 30s background loop for due scheduled tasks.
     let sched_state = state.clone();
     tokio::spawn(async move {
@@ -939,10 +945,11 @@ mod tests {
             .iter()
             .filter_map(|t| t["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 5);
+        assert_eq!(names.len(), 6);
         assert!(names.contains(&"ssh_list_hosts"));
         assert!(names.contains(&"ssh_exec"));
         assert!(names.contains(&"ssh_install"));
+        assert!(names.contains(&"ssh_edit_file"));
 
         // 4) tools/call ssh_list_hosts -> returns ProdBox without leaking password
         let call = app
@@ -965,6 +972,132 @@ mod tests {
         assert!(call_str.contains("ProdBox"));
         assert!(call_str.contains("10.20.30.40"));
         assert!(!call_str.contains("super-secret-pw-99"));
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn v02_trust_file_search_fork_rewind_and_handoff() {
+        let tmp = std::env::temp_dir().join(format!("star-v02-api-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(tmp.join("src")).unwrap();
+        std::fs::write(tmp.join("AGENTS.md"), "Always test everything.\n").unwrap();
+        std::fs::write(tmp.join("src").join("orchestrator.rs"), "fn main() {}\n").unwrap();
+
+        let store = Arc::new(StarStore::in_memory().unwrap());
+        let state = AppState::with_data_dir(store.clone(), resolve_web_dir(), tmp.join(".data"));
+        let app = build_app(state);
+
+        // 1) Create project & check untrusted status detects AGENTS.md
+        let (st, proj) = send_json(
+            &app,
+            "POST",
+            "/api/projects",
+            Some(json!({ "name": "Demo", "path": tmp.to_string_lossy() })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let pid = proj["id"].as_str().unwrap().to_string();
+
+        let encoded = url::form_urlencoded::byte_serialize(tmp.to_string_lossy().as_bytes())
+            .collect::<String>();
+        let (st, trust) = send_json(&app, "GET", &format!("/api/workspace/trust?path={encoded}"), None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(trust["trusted"], false);
+        assert!(trust["ruleFiles"].as_array().unwrap().iter().any(|v| v == "AGENTS.md"));
+
+        // 2) Trust workspace
+        let (st, trusted) = send_json(
+            &app,
+            "POST",
+            "/api/workspace/trust",
+            Some(json!({ "path": tmp.to_string_lossy(), "trusted": true })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(trusted["trusted"], true);
+
+        // 3) Fuzzy file search for @mention autocomplete
+        let (st, files) = send_json(&app, "GET", &format!("/api/projects/{pid}/files?q=orch"), None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert!(files.as_array().unwrap().iter().any(|f| f["path"] == "src/orchestrator.rs"));
+
+        // 4) Create thread, seed messages, fork, rewind conversation, and handoff
+        let (st, detail) = send_json(
+            &app,
+            "POST",
+            "/api/threads",
+            Some(json!({ "projectId": pid, "title": "Feature X" })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        let tid = detail["summary"]["id"].as_str().unwrap().to_string();
+
+        let mk = |role: star_protocol::MessageRole, text: &str| star_protocol::ChatMessage {
+            id: String::new(),
+            thread_id: tid.clone(),
+            run_id: Some("r1".into()),
+            role,
+            text: text.into(),
+            reasoning: None,
+            reasoning_ms: None,
+            tool_steps: vec![],
+            model_label: None,
+            input_tokens: None,
+            output_tokens: None,
+            cost_usd: None,
+            duration_ms: None,
+            tokens_per_sec: None,
+            attachments: vec![],
+            parent_id: None,
+            turn_mode: star_protocol::TurnMode::Normal,
+            is_compaction: false,
+            created_at: String::new(),
+        };
+        let _m1 = store.add_message(&mk(star_protocol::MessageRole::User, "step 1")).unwrap();
+        let m2 = store.add_message(&mk(star_protocol::MessageRole::Assistant, "done 1")).unwrap();
+        let _m3 = store.add_message(&mk(star_protocol::MessageRole::User, "step 2")).unwrap();
+        let cp = store
+            .add_checkpoint(&star_protocol::Checkpoint {
+                id: String::new(),
+                thread_id: tid.clone(),
+                run_id: "r1".into(),
+                label: "CP 1".into(),
+                git_ref: None,
+                message_id: Some(m2.id.clone()),
+                created_at: String::new(),
+            })
+            .unwrap();
+
+        let (st, forked) = send_json(
+            &app,
+            "POST",
+            &format!("/api/threads/{tid}/fork"),
+            Some(json!({ "messageId": m2.id })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(forked["messages"].as_array().unwrap().len(), 2);
+
+        let (st, rewound) = send_json(
+            &app,
+            "POST",
+            &format!("/api/threads/{tid}/rewind"),
+            Some(json!({ "checkpointId": cp.id, "mode": "conversation-only" })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(rewound["messages"].as_array().unwrap().len(), 2);
+
+        let (st, handed) = send_json(
+            &app,
+            "POST",
+            &format!("/api/threads/{tid}/handoff"),
+            Some(json!({ "goal": "Finish phase 2" })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(handed["summary"]["title"], "Finish phase 2");
+        assert_eq!(handed["messages"][0]["isCompaction"], true);
 
         let _ = std::fs::remove_dir_all(tmp);
     }

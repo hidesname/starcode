@@ -3,7 +3,7 @@
 
 import { api, socket } from './api.js'
 import {
-  state, emit, setUI, setConfirmDeleteThread, pushHistory, stepHistory, setDetail, threadById, activeSummary,
+  state, emit, on, setUI, setConfirmDeleteThread, pushHistory, stepHistory, setDetail, threadById, activeSummary,
   composerSelection, composerPermission, contextCwd, pruneHistory, saveJSON,
 } from './store.js'
 import { toast, basename } from './util.js'
@@ -95,11 +95,22 @@ export function draftInNewThread(projectId, promptText) {
 }
 
 /** Send a prompt: into the active thread, or create one first from the hero. */
-export async function send(text, onCreated) {
+export async function send(text, onCreated, opts = {}) {
   const origin = state.route
   const navigation = loadSeq
-  const body = text.trim()
-  if (!body || state.sending) return false
+  const body = (text || '').trim()
+  const attachments = Array.isArray(opts.attachments) ? opts.attachments : []
+  const turnMode = opts.turnMode || state.draft.turnMode || 'normal'
+  const queueIfRunning = !!opts.queueIfRunning
+  if ((!body && !attachments.length) || state.sending) return false
+
+  // Intercept `/handoff [goal]` on an active thread to create a clean fresh handoff thread.
+  if (state.route.type === 'thread' && state.activeThreadId && /^\/handoff(?:\s|$)/i.test(body)) {
+    const goal = body.replace(/^\/handoff\s*/i, '').trim()
+    await handoffThread(state.activeThreadId, goal || null)
+    return true
+  }
+
   const modelSelection = composerSelection()
   const permissionMode = composerPermission()
   if (!modelSelection) {
@@ -112,7 +123,8 @@ export async function send(text, onCreated) {
   try {
     let threadId = state.route.type === 'thread' ? state.activeThreadId : null
     if (!threadId) {
-      const title = body.replace(/\s+/g, ' ').slice(0, 64).replace(/[\uD800-\uDBFF]$/, '')
+      const titleSource = body || (attachments.length ? 'Image attachment' : 'New thread')
+      const title = titleSource.replace(/\s+/g, ' ').slice(0, 64).replace(/[\uD800-\uDBFF]$/, '')
       const detail = await api.createThread({
         projectId: state.route.projectId || null,
         title,
@@ -131,7 +143,17 @@ export async function send(text, onCreated) {
         onCreated?.(threadId)
       }
     }
-    await api.sendMessage(threadId, { text: body, modelSelection, permissionMode })
+    const resp = await api.sendMessage(threadId, {
+      text: body,
+      modelSelection,
+      permissionMode,
+      attachments,
+      turnMode,
+      queueIfRunning,
+    })
+    if (resp?.queued) {
+      toast('Follow-up queued — will run after this turn finishes', 'ok')
+    }
     return true
   } catch (err) {
     toast(`Send failed: ${err.message}`, 'error')
@@ -141,6 +163,87 @@ export async function send(text, onCreated) {
     emit('sending', false)
   }
 }
+
+export async function rewindThread(threadId, checkpointId, mode = 'both') {
+  try {
+    const detail = await api.rewindThread(threadId, checkpointId, mode)
+    if (detail && state.activeThreadId === threadId) {
+      setDetail(detail)
+    }
+    const label = mode === 'code-only' ? 'Code restored' : mode === 'conversation-only' ? 'Conversation rewound' : 'Code & conversation rewound'
+    toast(label, 'ok')
+    return detail
+  } catch (err) {
+    toast(`Rewind failed: ${err.message}`, 'error')
+    return null
+  }
+}
+
+export async function forkThread(threadId, messageId) {
+  try {
+    const detail = await api.forkThread(threadId, messageId)
+    if (detail?.summary?.id) {
+      socket.subscribeThread(detail.summary.id)
+      state.route = { type: 'thread', id: detail.summary.id }
+      state.activeThreadId = detail.summary.id
+      pushHistory(state.route)
+      setDetail(detail)
+      emit('route', state.route)
+      toast('Forked thread from message', 'ok')
+    }
+    return detail
+  } catch (err) {
+    toast(`Fork failed: ${err.message}`, 'error')
+    return null
+  }
+}
+
+export async function handoffThread(threadId, goal = null) {
+  try {
+    const detail = await api.handoffThread(threadId, goal)
+    if (detail?.summary?.id) {
+      socket.subscribeThread(detail.summary.id)
+      state.route = { type: 'thread', id: detail.summary.id }
+      state.activeThreadId = detail.summary.id
+      pushHistory(state.route)
+      setDetail(detail)
+      emit('route', state.route)
+      toast('Created fresh handoff thread', 'ok')
+    }
+    return detail
+  } catch (err) {
+    toast(`Handoff failed: ${err.message}`, 'error')
+    return null
+  }
+}
+
+export async function cancelQueuedMessage(threadId, queueId) {
+  try {
+    await api.cancelQueued(threadId, queueId)
+  } catch (err) {
+    toast(`Could not remove queued message: ${err.message}`, 'error')
+  }
+}
+
+export async function setWorkspaceTrusted(path, trusted) {
+  try {
+    const res = await api.setWorkspaceTrust(path, trusted)
+    toast(trusted ? 'Workspace trusted — project rules enabled' : 'Workspace trust revoked', 'ok')
+    return res
+  } catch (err) {
+    toast(`Could not update trust: ${err.message}`, 'error')
+    return null
+  }
+}
+
+on('thread:rewound', async (tid) => {
+  if (state.activeThreadId === tid) {
+    try {
+      const detail = await api.thread(tid)
+      if (state.activeThreadId === tid) setDetail(detail)
+    } catch { /* ignore */ }
+  }
+})
 
 export async function stop() {
   const id = state.activeThreadId

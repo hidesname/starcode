@@ -612,6 +612,10 @@ pub fn discover_external_connectors() -> Vec<ConnectorItem> {
                 enabled: !disabled,
                 source: source.to_string(),
                 editable: false,
+                status: String::new(),
+                tool_count: 0,
+                tool_names: Vec::new(),
+                status_detail: None,
                 created_at: now.clone(),
             });
         }

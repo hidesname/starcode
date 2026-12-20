@@ -7,22 +7,31 @@ use std::time::{Duration, Instant};
 
 use futures_util::future::join_all;
 use serde_json::{Value, json};
-use star_protocol::{PermissionMode, SubagentStepMeta, ToolStep, ToolStepStatus};
+use star_protocol::{PermissionMode, SubagentStepMeta, TodoItem, TodoStatus, ToolStep, ToolStepStatus, TurnMode};
 use tokio::io::AsyncReadExt;
 
 use crate::{AgentEvent, ProviderRunner, RunRequest, TurnCtx, truncate};
 
 pub const READ_FILE: &str = "read_file";
 pub const WRITE_FILE: &str = "write_file";
+pub const EDIT_FILE: &str = "edit_file";
+pub const APPLY_PATCH: &str = "apply_patch";
+pub const GREP_SEARCH: &str = "grep_search";
+pub const GLOB: &str = "glob";
 pub const LIST_DIR: &str = "list_dir";
 pub const RUN_COMMAND: &str = "run_command";
 pub const WEB_SEARCH: &str = "web_search";
 pub const SPAWN_SUBAGENT: &str = "spawn_subagent";
+pub const LOAD_SKILL: &str = "load_skill";
+pub const UPDATE_TODO_LIST: &str = "update_todo_list";
+pub const MCP_SEARCH_TOOLS: &str = "mcp_search_tools";
+pub const MCP_CALL_TOOL: &str = "mcp_call_tool";
 pub const SSH_LIST_HOSTS: &str = "ssh_list_hosts";
 pub const SSH_EXEC: &str = "ssh_exec";
 pub const SSH_INSTALL: &str = "ssh_install";
 pub const SSH_READ_FILE: &str = "ssh_read_file";
 pub const SSH_WRITE_FILE: &str = "ssh_write_file";
+pub const SSH_EDIT_FILE: &str = "ssh_edit_file";
 
 const MAX_SUBAGENT_DEPTH: u8 = 2;
 
@@ -36,9 +45,19 @@ const MAX_CMD_TIMEOUT: u64 = 900;
 /// Provider-neutral tool definition (JSON Schema parameters).
 #[derive(Debug, Clone)]
 pub struct ToolSpec {
-    pub name: &'static str,
-    pub description: &'static str,
+    pub name: String,
+    pub description: String,
     pub parameters: Value,
+}
+
+impl ToolSpec {
+    fn builtin(name: &'static str, description: &'static str, parameters: Value) -> Self {
+        Self {
+            name: name.to_string(),
+            description: description.to_string(),
+            parameters,
+        }
+    }
 }
 
 /// Tool schemas for Star Code's built-in SSH tools (shared between native HTTP providers and
@@ -48,8 +67,8 @@ pub fn ssh_tool_specs() -> Vec<ToolSpec> {
         .into_iter()
         .filter(|s| {
             matches!(
-                s.name,
-                SSH_LIST_HOSTS | SSH_EXEC | SSH_INSTALL | SSH_READ_FILE | SSH_WRITE_FILE
+                s.name.as_str(),
+                SSH_LIST_HOSTS | SSH_EXEC | SSH_INSTALL | SSH_READ_FILE | SSH_WRITE_FILE | SSH_EDIT_FILE
             )
         })
         .collect()
@@ -57,10 +76,10 @@ pub fn ssh_tool_specs() -> Vec<ToolSpec> {
 
 pub fn tool_specs() -> Vec<ToolSpec> {
     vec![
-        ToolSpec {
-            name: READ_FILE,
-            description: "Read a UTF-8 text file. Optionally restrict to a 1-based inclusive line range.",
-            parameters: json!({
+        ToolSpec::builtin(
+            READ_FILE,
+            "Read a UTF-8 text file. Optionally restrict to a 1-based inclusive line range. Always read a file before calling edit_file on it.",
+            json!({
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "description": "File path, relative to the working directory or absolute."},
@@ -69,11 +88,49 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                 },
                 "required": ["path"]
             }),
-        },
-        ToolSpec {
-            name: WRITE_FILE,
-            description: "Create or overwrite a file with the given full content. Parent directories are created.",
-            parameters: json!({
+        ),
+        ToolSpec::builtin(
+            EDIT_FILE,
+            "Surgically edit an existing UTF-8 file using exact or fuzzy-whitespace search/replace (preserving CRLF/BOM). Supports either a single (old_string, new_string) pair or an atomic `edits` array applied in memory before writing. Call read_file first.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "File path, relative to the working directory or absolute."},
+                    "old_string": {"type": "string", "description": "Exact existing snippet to replace (include 2-3 surrounding lines if not unique)."},
+                    "new_string": {"type": "string", "description": "Complete replacement text (no omission placeholders)."},
+                    "replace_all": {"type": "boolean", "description": "Replace every occurrence instead of requiring a unique match (default false)."},
+                    "edits": {
+                        "type": "array",
+                        "description": "Optional list of atomic {old_string, new_string, replace_all?} edits applied in order.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "old_string": {"type": "string"},
+                                "new_string": {"type": "string"},
+                                "replace_all": {"type": "boolean"}
+                            },
+                            "required": ["old_string", "new_string"]
+                        }
+                    }
+                },
+                "required": ["path"]
+            }),
+        ),
+        ToolSpec::builtin(
+            APPLY_PATCH,
+            "Apply an atomic multi-file patch in `*** Begin Patch` ... `*** End Patch` format supporting `*** Add File:`, `*** Update File:` (with optional `*** Move to:`), and `*** Delete File:`. All hunks validate in memory before any file is modified.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "patch": {"type": "string", "description": "Complete patch text delimited by `*** Begin Patch` and `*** End Patch`."}
+                },
+                "required": ["patch"]
+            }),
+        ),
+        ToolSpec::builtin(
+            WRITE_FILE,
+            "Create a new file or completely overwrite an existing file with full content. Prefer edit_file or apply_patch for modifying existing files.",
+            json!({
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "description": "File path, relative to the working directory or absolute."},
@@ -81,21 +138,51 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                 },
                 "required": ["path", "content"]
             }),
-        },
-        ToolSpec {
-            name: LIST_DIR,
-            description: "List the entries of a directory (directories end with '/').",
-            parameters: json!({
+        ),
+        ToolSpec::builtin(
+            GREP_SEARCH,
+            "Fast .gitignore-aware regex or literal search across workspace files (returns path:line: snippet). Prefer this over running grep/findstr in run_command.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string", "description": "Regex pattern (or literal text if fixed_strings is true)."},
+                    "path": {"type": "string", "description": "Optional subdirectory or single file to search (defaults to workspace root)."},
+                    "glob": {"type": "string", "description": "Optional file glob filter, e.g. '*.rs' or '*.ts,*.tsx'."},
+                    "case_insensitive": {"type": "boolean", "description": "Case-insensitive search (default false)."},
+                    "fixed_strings": {"type": "boolean", "description": "Treat pattern as a literal string rather than regex (default false)."},
+                    "context_lines": {"type": "integer", "description": "Optional lines of context before/after matches (0..5)."},
+                    "max_results": {"type": "integer", "description": "Max matches to return (default 100, max 200)."}
+                },
+                "required": ["pattern"]
+            }),
+        ),
+        ToolSpec::builtin(
+            GLOB,
+            "Find workspace files matching a glob pattern (respecting .gitignore), sorted by most recently modified first.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string", "description": "Glob pattern such as '**/*.rs', 'src/**/*.ts', or '*.toml'."},
+                    "path": {"type": "string", "description": "Optional subdirectory to search within."},
+                    "limit": {"type": "integer", "description": "Max files to return (default 100, max 200)."}
+                },
+                "required": ["pattern"]
+            }),
+        ),
+        ToolSpec::builtin(
+            LIST_DIR,
+            "List the entries of a directory (directories end with '/').",
+            json!({
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "description": "Directory path; defaults to the working directory."}
                 }
             }),
-        },
-        ToolSpec {
-            name: RUN_COMMAND,
-            description: "Run a shell command in the working directory (cmd.exe on Windows, sh elsewhere) and return its exit code, stdout and stderr.",
-            parameters: json!({
+        ),
+        ToolSpec::builtin(
+            RUN_COMMAND,
+            "Run a shell command in the working directory (cmd.exe on Windows, sh elsewhere) and return its exit code, stdout and stderr.",
+            json!({
                 "type": "object",
                 "properties": {
                     "command": {"type": "string", "description": "The command line to execute."},
@@ -103,22 +190,55 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                 },
                 "required": ["command"]
             }),
-        },
-        ToolSpec {
-            name: WEB_SEARCH,
-            description: "Search the web for up-to-date information and return top titles, URLs, and snippets.",
-            parameters: json!({
+        ),
+        ToolSpec::builtin(
+            WEB_SEARCH,
+            "Search the web for up-to-date information and return top titles, URLs, and snippets.",
+            json!({
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "description": "The web search query."}
                 },
                 "required": ["query"]
             }),
-        },
-        ToolSpec {
-            name: SPAWN_SUBAGENT,
-            description: "Delegate a focused task to an isolated subagent with its own context window and return its report. You may call spawn_subagent multiple times in parallel for independent research or audit tasks.",
-            parameters: json!({
+        ),
+        ToolSpec::builtin(
+            LOAD_SKILL,
+            "Load the full instructions of an available SKILL.md playbook by name before executing a matching specialized task.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Name of the skill from <available_skills>."}
+                },
+                "required": ["name"]
+            }),
+        ),
+        ToolSpec::builtin(
+            UPDATE_TODO_LIST,
+            "Update the live structured task checklist shown to the user above the composer. Send the complete ordered list on each update.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "todos": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": {"type": "string"},
+                                "content": {"type": "string"},
+                                "status": {"type": "string", "enum": ["pending", "in-progress", "completed"]}
+                            },
+                            "required": ["content", "status"]
+                        }
+                    }
+                },
+                "required": ["todos"]
+            }),
+        ),
+        ToolSpec::builtin(
+            SPAWN_SUBAGENT,
+            "Delegate a focused task to an isolated subagent with its own context window and return its report. You may call spawn_subagent multiple times in parallel for independent research or audit tasks.",
+            json!({
                 "type": "object",
                 "properties": {
                     "role": {"type": "string", "description": "Short 2-5 word role title displayed in the UI (e.g. 'Codebase Auth Auditor', 'Test Runner')."},
@@ -128,19 +248,19 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                 },
                 "required": ["role", "prompt"]
             }),
-        },
-        ToolSpec {
-            name: SSH_LIST_HOSTS,
-            description: "List saved SSH servers configured in Star Code (names, user@host:port, detected OS & package manager; secrets omitted).",
-            parameters: json!({
+        ),
+        ToolSpec::builtin(
+            SSH_LIST_HOSTS,
+            "List saved SSH servers configured in Star Code (names, user@host:port, detected OS & package manager; secrets omitted).",
+            json!({
                 "type": "object",
                 "properties": {}
             }),
-        },
-        ToolSpec {
-            name: SSH_EXEC,
-            description: "Execute a shell command on a remote server over SSH and return exit code, stdout, and stderr. Accepts either a saved Star Code SSH server name/id, an alias from ~/.ssh/config, or a direct user@host[:port] target (e.g. 'root@203.0.113.10'). Handles key and password auth natively.",
-            parameters: json!({
+        ),
+        ToolSpec::builtin(
+            SSH_EXEC,
+            "Execute a shell command on a remote server over SSH and return exit code, stdout, and stderr. Accepts either a saved Star Code SSH server name/id, an alias from ~/.ssh/config, or a direct user@host[:port] target (e.g. 'root@203.0.113.10'). Handles key and password auth natively.",
+            json!({
                 "type": "object",
                 "properties": {
                     "host": {"type": "string", "description": "Saved SSH server name/id, ~/.ssh/config alias, or direct user@host[:port]."},
@@ -154,11 +274,11 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                 },
                 "required": ["host", "command"]
             }),
-        },
-        ToolSpec {
-            name: SSH_INSTALL,
-            description: "Install one or more packages on a remote SSH server using its detected package manager (apt, dnf, yum, apk, pacman, zypper, or brew) non-interactively.",
-            parameters: json!({
+        ),
+        ToolSpec::builtin(
+            SSH_INSTALL,
+            "Install one or more packages on a remote SSH server using its detected package manager (apt, dnf, yum, apk, pacman, zypper, or brew) non-interactively.",
+            json!({
                 "type": "object",
                 "properties": {
                     "host": {"type": "string", "description": "Saved SSH server name/id, ~/.ssh/config alias, or direct user@host[:port]."},
@@ -173,11 +293,11 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                 },
                 "required": ["host", "packages"]
             }),
-        },
-        ToolSpec {
-            name: SSH_READ_FILE,
-            description: "Read a UTF-8 text file from a remote SSH server, optionally restricting to a 1-based inclusive line range.",
-            parameters: json!({
+        ),
+        ToolSpec::builtin(
+            SSH_READ_FILE,
+            "Read a UTF-8 text file from a remote SSH server, optionally restricting to a 1-based inclusive line range.",
+            json!({
                 "type": "object",
                 "properties": {
                     "host": {"type": "string", "description": "Saved SSH server name/id, ~/.ssh/config alias, or direct user@host[:port]."},
@@ -189,11 +309,11 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                 },
                 "required": ["host", "path"]
             }),
-        },
-        ToolSpec {
-            name: SSH_WRITE_FILE,
-            description: "Create or overwrite a UTF-8 file on a remote SSH server (parent directories are created automatically).",
-            parameters: json!({
+        ),
+        ToolSpec::builtin(
+            SSH_WRITE_FILE,
+            "Create or overwrite a UTF-8 file on a remote SSH server (parent directories are created automatically).",
+            json!({
                 "type": "object",
                 "properties": {
                     "host": {"type": "string", "description": "Saved SSH server name/id, ~/.ssh/config alias, or direct user@host[:port]."},
@@ -205,30 +325,106 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                 },
                 "required": ["host", "path", "content"]
             }),
-        },
+        ),
+        ToolSpec::builtin(
+            SSH_EDIT_FILE,
+            "Surgically search/replace an existing UTF-8 file on a remote SSH server (downloads, applies exact/fuzzy edit atomically, writes back, and returns unified diff).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "host": {"type": "string", "description": "Saved SSH server name/id, ~/.ssh/config alias, or direct user@host[:port]."},
+                    "path": {"type": "string", "description": "Remote file path."},
+                    "old_string": {"type": "string", "description": "Exact existing snippet to replace."},
+                    "new_string": {"type": "string", "description": "Complete replacement text."},
+                    "replace_all": {"type": "boolean", "description": "Replace all occurrences (default false)."},
+                    "port": {"type": "integer", "description": "Optional SSH port override (default 22)."},
+                    "password": {"type": "string", "description": "Optional SSH password for an unsaved host."},
+                    "sudo": {"type": "boolean", "description": "Write back using sudo if needed."}
+                },
+                "required": ["host", "path", "old_string", "new_string"]
+            }),
+        ),
     ]
 }
 
-/// Filter `tool_specs()` according to the current turn's subagent depth & read-only sandbox.
+/// Filter `tool_specs()` according to the current turn's subagent depth, read-only/Plan mode,
+/// and connected MCP tools (with automatic deferral when >24 MCP tools are registered).
 pub(crate) fn tool_specs_for(ctx: &TurnCtx) -> Vec<ToolSpec> {
-    tool_specs()
+    let read_only = ctx.is_read_only();
+    let mut specs: Vec<ToolSpec> = tool_specs()
         .into_iter()
         .filter(|spec| {
             if spec.name == SPAWN_SUBAGENT && ctx.req.subagent_depth >= MAX_SUBAGENT_DEPTH {
                 return false;
             }
-            if ctx.req.read_only_tools {
-                return is_read_only_tool(spec.name);
+            if read_only {
+                return is_read_only_tool(&spec.name);
             }
             true
         })
-        .collect()
+        .collect();
+
+    if !read_only && !ctx.mcp_tools.is_empty() {
+        if ctx.mcp_tools.len() <= crate::mcp_client::TOOL_DEFER_THRESHOLD {
+            for t in &ctx.mcp_tools {
+                let desc = if t.description.is_empty() {
+                    format!("MCP tool '{}' from connector '{}'", t.raw_name, t.connector_name)
+                } else {
+                    format!("[MCP: {}] {}", t.connector_name, t.description)
+                };
+                specs.push(ToolSpec {
+                    name: t.full_name.clone(),
+                    description: desc,
+                    parameters: t.input_schema.clone(),
+                });
+            }
+        } else {
+            specs.push(ToolSpec::builtin(
+                MCP_SEARCH_TOOLS,
+                "Search connected external MCP server tools by keyword and return matching tool names and schemas.",
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "Keywords describing the external tool you need."},
+                        "limit": {"type": "integer", "description": "Max tools to return (default 10)."}
+                    },
+                    "required": ["query"]
+                }),
+            ));
+            specs.push(ToolSpec::builtin(
+                MCP_CALL_TOOL,
+                "Invoke a deferred external MCP tool discovered via mcp_search_tools.",
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "Full tool name (e.g. mcp__connector__tool) returned by mcp_search_tools."},
+                        "arguments": {"type": "object", "description": "JSON arguments object for the MCP tool."}
+                    },
+                    "required": ["name"]
+                }),
+            ));
+        }
+    }
+
+    specs
 }
 
 fn is_read_only_tool(name: &str) -> bool {
     matches!(
         name,
-        READ_FILE | LIST_DIR | WEB_SEARCH | "websearch" | "search_web" | "google_search" | SSH_LIST_HOSTS | SSH_READ_FILE
+        READ_FILE
+            | GREP_SEARCH
+            | GLOB
+            | LIST_DIR
+            | WEB_SEARCH
+            | "websearch"
+            | "search_web"
+            | "google_search"
+            | LOAD_SKILL
+            | UPDATE_TODO_LIST
+            | MCP_SEARCH_TOOLS
+            | SSH_LIST_HOSTS
+            | SSH_READ_FILE
     )
 }
 
@@ -276,13 +472,24 @@ pub(crate) fn parse_tool_args(args_raw: &str) -> Result<Value, String> {
 /// * AutoAcceptEdits: commands and package installs only.
 /// * FullAccess: nothing.
 pub fn needs_approval(mode: &PermissionMode, tool: &str) -> bool {
+    let is_mcp_call = tool == MCP_CALL_TOOL || tool.starts_with("mcp__");
     match mode {
-        PermissionMode::Supervised => matches!(
-            tool,
-            WRITE_FILE | RUN_COMMAND | SSH_EXEC | SSH_INSTALL | SSH_WRITE_FILE
-        ),
+        PermissionMode::Supervised => {
+            is_mcp_call
+                || matches!(
+                    tool,
+                    WRITE_FILE
+                        | EDIT_FILE
+                        | APPLY_PATCH
+                        | RUN_COMMAND
+                        | SSH_EXEC
+                        | SSH_INSTALL
+                        | SSH_WRITE_FILE
+                        | SSH_EDIT_FILE
+                )
+        }
         PermissionMode::AutoAcceptEdits => {
-            matches!(tool, RUN_COMMAND | SSH_EXEC | SSH_INSTALL)
+            is_mcp_call || matches!(tool, RUN_COMMAND | SSH_EXEC | SSH_INSTALL)
         }
         PermissionMode::FullAccess => false,
     }
@@ -293,12 +500,23 @@ pub fn summarize(name: &str, args: &Value) -> String {
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     match name {
         READ_FILE => format!("Read {}", s("path")),
+        EDIT_FILE => format!("Edit {}", s("path")),
+        APPLY_PATCH => "Apply multi-file patch".into(),
         WRITE_FILE => format!("Write {}", s("path")),
+        GREP_SEARCH => format!("Search '{}'", truncate(&s("pattern"), 90)),
+        GLOB => format!("Glob {}", s("pattern")),
         LIST_DIR => {
             let p = s("path");
             format!("List {}", if p.is_empty() { ".".into() } else { p })
         }
         RUN_COMMAND => s("command"),
+        LOAD_SKILL => format!("Load skill '{}'", s("name")),
+        UPDATE_TODO_LIST => {
+            let n = args.get("todos").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
+            format!("Update checklist ({n} items)")
+        }
+        MCP_SEARCH_TOOLS => format!("Search MCP tools '{}'", truncate(&s("query"), 80)),
+        MCP_CALL_TOOL => format!("MCP {}", s("name")),
         WEB_SEARCH | "websearch" | "search_web" | "google_search" => {
             let q = ["query", "q", "Query", "search_query"]
                 .iter()
@@ -322,6 +540,7 @@ pub fn summarize(name: &str, args: &Value) -> String {
         }
         SSH_READ_FILE => format!("{}:{}", s("host"), s("path")),
         SSH_WRITE_FILE => format!("{}:{}", s("host"), s("path")),
+        SSH_EDIT_FILE => format!("Edit {}:{}", s("host"), s("path")),
         other => other.to_string(),
     }
 }
@@ -379,9 +598,14 @@ pub(crate) async fn execute_tool_value(ctx: &TurnCtx, call_id: &str, name: &str,
     let input = Some(serde_json::to_string(&redact_tool_args(args)).unwrap_or_default());
     emit_step(ctx, call_id, name, &summary, input.clone(), None, Some(started_at.clone()), None, None);
 
-    if ctx.req.read_only_tools && !is_read_only_tool(name) {
+    if ctx.is_read_only() && !is_read_only_tool(name) {
+        let mode_label = if ctx.req.turn_mode == TurnMode::Plan {
+            "Plan Mode (read-only)"
+        } else {
+            "read-only research subagent mode"
+        };
         let outcome = ToolOutcome::err(format!(
-            "Tool '{name}' is disabled in read-only research subagent mode."
+            "Tool '{name}' is disabled in {mode_label}."
         ));
         let dur = started.elapsed().as_millis() as u64;
         emit_step(ctx, call_id, name, &summary, input, Some(&outcome), Some(started_at), Some(dur), None);
@@ -399,6 +623,16 @@ pub(crate) async fn execute_tool_value(ctx: &TurnCtx, call_id: &str, name: &str,
                     Some(truncate(content, 4000)),
                 )
             }
+            EDIT_FILE => ctx.new_approval(
+                "Edit file",
+                args.get("path").and_then(Value::as_str).unwrap_or(""),
+                Some(truncate(&serde_json::to_string_pretty(&redact_tool_args(args)).unwrap_or_default(), 4000)),
+            ),
+            APPLY_PATCH => ctx.new_approval(
+                "Apply patch",
+                "Multi-file patch",
+                Some(truncate(args.get("patch").and_then(Value::as_str).unwrap_or(""), 4000)),
+            ),
             SSH_EXEC => {
                 let host = args.get("host").and_then(Value::as_str).unwrap_or("");
                 let cmd = args.get("command").and_then(Value::as_str).unwrap_or("");
@@ -422,14 +656,30 @@ pub(crate) async fn execute_tool_value(ctx: &TurnCtx, call_id: &str, name: &str,
                     Some(format!("host: {host}")),
                 )
             }
-            SSH_WRITE_FILE => {
+            SSH_WRITE_FILE | SSH_EDIT_FILE => {
                 let host = args.get("host").and_then(Value::as_str).unwrap_or("");
                 let path = args.get("path").and_then(Value::as_str).unwrap_or("");
-                let content = args.get("content").and_then(Value::as_str).unwrap_or("");
+                let detail_body = args
+                    .get("content")
+                    .or_else(|| args.get("new_string"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
                 ctx.new_approval(
-                    "SSH write file",
+                    if name == SSH_EDIT_FILE { "SSH edit file" } else { "SSH write file" },
                     &format!("{host}:{path}"),
-                    Some(truncate(content, 4000)),
+                    Some(truncate(detail_body, 4000)),
+                )
+            }
+            t if t == MCP_CALL_TOOL || t.starts_with("mcp__") => {
+                let target = if t == MCP_CALL_TOOL {
+                    args.get("name").and_then(Value::as_str).unwrap_or(t)
+                } else {
+                    t
+                };
+                ctx.new_approval(
+                    "Run MCP tool",
+                    target,
+                    Some(truncate(&serde_json::to_string_pretty(&redact_tool_args(args)).unwrap_or_default(), 3000)),
                 )
             }
             _ => ctx.new_approval(
@@ -455,7 +705,49 @@ pub(crate) async fn execute_tool_value(ctx: &TurnCtx, call_id: &str, name: &str,
     };
     let dur = started.elapsed().as_millis() as u64;
     emit_step(ctx, call_id, name, &summary, input, Some(&outcome), Some(started_at), Some(dur), None);
-    ToolOutcome { output: truncate(&outcome.output, MAX_MODEL_OUTPUT), is_error: outcome.is_error }
+    let model_output = spill_if_oversized(ctx, call_id, &outcome.output).await;
+    ToolOutcome { output: model_output, is_error: outcome.is_error }
+}
+
+/// Managed Tool Output Spilling: if a tool emits more than `MAX_MODEL_OUTPUT` bytes, persist the
+/// full output to `<data_dir>/tool-outputs/<run_id>/<call_id>.txt` and hand the model a bounded
+/// preview + exact spill file path instead of silently discarding the tail.
+async fn spill_if_oversized(ctx: &TurnCtx, call_id: &str, raw: &str) -> String {
+    if raw.len() <= MAX_MODEL_OUTPUT {
+        return raw.to_string();
+    }
+    if let Some(data_dir) = &ctx.req.data_dir {
+        let safe_run: String = ctx
+            .req
+            .run_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            .take(64)
+            .collect();
+        let safe_call: String = call_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            .take(64)
+            .collect();
+        let dir = data_dir
+            .join("tool-outputs")
+            .join(if safe_run.is_empty() { "run" } else { &safe_run });
+        let file = dir.join(format!(
+            "{}.txt",
+            if safe_call.is_empty() { "output" } else { &safe_call }
+        ));
+        if tokio::fs::create_dir_all(&dir).await.is_ok()
+            && tokio::fs::write(&file, raw).await.is_ok()
+        {
+            let head = truncate(raw, MAX_MODEL_OUTPUT.saturating_sub(512));
+            return format!(
+                "{head}\n\n[Full tool output ({} bytes) saved to: {} — inspect with read_file or grep_search]",
+                raw.len(),
+                file.display()
+            );
+        }
+    }
+    truncate(raw, MAX_MODEL_OUTPUT)
 }
 
 fn run_subagent_tool<'a>(
@@ -562,6 +854,12 @@ fn run_subagent_tool<'a>(
         read_only_tools: read_only,
         system_override: Some(system_override),
         custom_instructions: None,
+        attachments: Vec::new(),
+        turn_mode: if read_only { TurnMode::Plan } else { TurnMode::Normal },
+        workspace_instructions: ctx.req.workspace_instructions.clone(),
+        mcp_pool: ctx.req.mcp_pool.clone(),
+        data_dir: ctx.req.data_dir.clone(),
+        skills: ctx.req.skills.clone(),
     };
 
     let (child_tx, mut child_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -610,7 +908,10 @@ fn run_subagent_tool<'a>(
             }
             AgentEvent::Error(e) => child_err = Some(e),
             AgentEvent::Done => break,
-            AgentEvent::ReasoningDelta(_) | AgentEvent::ApprovalNeeded(_) | AgentEvent::Usage { .. } => {}
+            AgentEvent::ReasoningDelta(_)
+            | AgentEvent::ApprovalNeeded(_)
+            | AgentEvent::Usage { .. }
+            | AgentEvent::TodosUpdated(_) => {}
         }
     }
 
@@ -687,12 +988,98 @@ async fn run_tool(ctx: &TurnCtx, name: &str, args: &Value) -> ToolOutcome {
             let Some(path) = str_arg("path") else { return ToolOutcome::err("missing 'path'") };
             let start = args.get("start_line").and_then(Value::as_u64);
             let end = args.get("end_line").and_then(Value::as_u64);
-            read_file(&resolve_path(&cwd, &path), start, end).await
+            let abs = resolve_path(&cwd, &path);
+            let mut out = read_file(&abs, start, end).await;
+            if !out.is_error {
+                ctx.read_files.record(&abs);
+                if let Some(rules_note) = collect_glob_rules_note(ctx, &cwd, &abs) {
+                    out.output.push_str(&rules_note);
+                }
+            }
+            out
+        }
+        EDIT_FILE => {
+            let Some(path) = str_arg("path").filter(|p| !p.trim().is_empty()) else {
+                return ToolOutcome::err("missing 'path'");
+            };
+            let edits = parse_edit_specs(args);
+            let edits = match edits {
+                Ok(e) => e,
+                Err(msg) => return ToolOutcome::err(msg),
+            };
+            let abs = resolve_path(&cwd, &path);
+            match crate::edit::apply_local_edit_file(&abs, &path, &edits, Some(&ctx.read_files)).await {
+                Ok(res) => {
+                    let mut text = format!(
+                        "Edited {} ({} replacement{}).\n\n{}",
+                        path,
+                        res.replacements,
+                        if res.replacements == 1 { "" } else { "s" },
+                        res.unified_diff
+                    );
+                    if let Some(rules_note) = collect_glob_rules_note(ctx, &cwd, &abs) {
+                        text.push_str(&rules_note);
+                    }
+                    ToolOutcome::ok(text)
+                }
+                Err(e) => ToolOutcome::err(e),
+            }
+        }
+        APPLY_PATCH => {
+            let Some(patch) = str_arg("patch").filter(|p| !p.trim().is_empty()) else {
+                return ToolOutcome::err("missing 'patch'");
+            };
+            match crate::edit::apply_patch_atomic(&cwd, &patch).await {
+                Ok(summary) => ToolOutcome::ok(summary),
+                Err(e) => ToolOutcome::err(e),
+            }
         }
         WRITE_FILE => {
             let Some(path) = str_arg("path") else { return ToolOutcome::err("missing 'path'") };
             let content = str_arg("content").unwrap_or_default();
-            write_file(&resolve_path(&cwd, &path), &content).await
+            let abs = resolve_path(&cwd, &path);
+            let out = write_file(&abs, &content).await;
+            if !out.is_error {
+                ctx.read_files.record(&abs);
+            }
+            out
+        }
+        GREP_SEARCH => {
+            let Some(pattern) = str_arg("pattern").filter(|p| !p.is_empty()) else {
+                return ToolOutcome::err("missing 'pattern'");
+            };
+            let opts = crate::search::GrepOptions {
+                pattern,
+                path: str_arg("path").filter(|p| !p.trim().is_empty()).map(PathBuf::from),
+                include_glob: str_arg("glob"),
+                case_insensitive: args.get("case_insensitive").and_then(Value::as_bool).unwrap_or(false),
+                fixed_strings: args.get("fixed_strings").and_then(Value::as_bool).unwrap_or(false),
+                context_lines: args.get("context_lines").and_then(Value::as_u64).unwrap_or(0) as usize,
+                max_results: args.get("max_results").and_then(Value::as_u64).unwrap_or(100) as usize,
+            };
+            let cwd_bg = cwd.clone();
+            match tokio::task::spawn_blocking(move || crate::search::grep_search_sync(&cwd_bg, &opts)).await {
+                Ok(Ok(text)) => ToolOutcome::ok(text),
+                Ok(Err(e)) => ToolOutcome::err(e),
+                Err(e) => ToolOutcome::err(format!("grep_search task failed: {e}")),
+            }
+        }
+        GLOB => {
+            let Some(pattern) = str_arg("pattern").filter(|p| !p.trim().is_empty()) else {
+                return ToolOutcome::err("missing 'pattern'");
+            };
+            let sub = str_arg("path");
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
+            let cwd_bg = cwd.clone();
+            match tokio::task::spawn_blocking(move || {
+                crate::search::glob_files_sync(&cwd_bg, &pattern, sub.as_deref(), limit)
+            })
+            .await
+            {
+                Ok(Ok(text)) => ToolOutcome::ok(text),
+                Ok(Err(e)) => ToolOutcome::err(e),
+                Err(e) => ToolOutcome::err(format!("glob task failed: {e}")),
+            }
         }
         LIST_DIR => {
             let path = str_arg("path").filter(|p| !p.trim().is_empty()).unwrap_or_else(|| ".".into());
@@ -708,6 +1095,115 @@ async fn run_tool(ctx: &TurnCtx, name: &str, args: &Value) -> ToolOutcome {
                 .unwrap_or(DEFAULT_CMD_TIMEOUT)
                 .clamp(1, MAX_CMD_TIMEOUT);
             run_command(ctx, &cwd, &command, Duration::from_secs(timeout)).await
+        }
+        LOAD_SKILL => {
+            let Some(skill_name) = str_arg("name").filter(|s| !s.trim().is_empty()) else {
+                return ToolOutcome::err("missing 'name'");
+            };
+            let needle = skill_name.trim().to_ascii_lowercase();
+            // 1. Check trust-filtered workspace instructions skills first
+            if let Some(wi) = &ctx.req.workspace_instructions {
+                if let Some(sk) = wi
+                    .skill_summaries
+                    .iter()
+                    .find(|s| s.name.to_ascii_lowercase() == needle)
+                {
+                    if let Ok(raw) = std::fs::read_to_string(&sk.path) {
+                        return ToolOutcome::ok(format!(
+                            "# Skill: {} ({})\nPath: {}\n\n{}",
+                            sk.name, sk.scope, sk.path, raw
+                        ));
+                    }
+                }
+            }
+            // 2. Fallback to discovered custom/global skills attached to RunRequest
+            if let Some(sk) = ctx
+                .req
+                .skills
+                .iter()
+                .find(|s| s.name.to_ascii_lowercase() == needle)
+            {
+                return ToolOutcome::ok(format!(
+                    "# Skill: {} ({})\nPath: {}\n\n{}",
+                    sk.name, sk.scope, sk.path, sk.content
+                ));
+            }
+            ToolOutcome::err(format!("Skill '{skill_name}' was not found or is in an untrusted workspace."))
+        }
+        UPDATE_TODO_LIST => {
+            let Some(arr) = args.get("todos").and_then(Value::as_array) else {
+                return ToolOutcome::err("missing 'todos' array");
+            };
+            let mut items = Vec::with_capacity(arr.len());
+            for (idx, item) in arr.iter().enumerate() {
+                let content = item
+                    .get("content")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .to_string();
+                if content.is_empty() {
+                    continue;
+                }
+                let id = item
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("todo-{}", idx + 1));
+                let status = match item
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("pending")
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "in-progress" | "in_progress" | "running" => TodoStatus::InProgress,
+                    "completed" | "done" => TodoStatus::Completed,
+                    _ => TodoStatus::Pending,
+                };
+                items.push(TodoItem { id, content, status });
+            }
+            let count = items.len();
+            ctx.emit(AgentEvent::TodosUpdated(items));
+            ToolOutcome::ok(format!("Updated checklist with {count} item(s)."))
+        }
+        MCP_SEARCH_TOOLS => {
+            let query = str_arg("query").unwrap_or_default();
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize;
+            let Some(pool) = &ctx.req.mcp_pool else {
+                return ToolOutcome::ok("No MCP connectors are connected.".into());
+            };
+            let hits = pool.search_tools(&query, limit).await;
+            if hits.is_empty() {
+                return ToolOutcome::ok(format!("No MCP tools matched '{query}'."));
+            }
+            let payload: Vec<Value> = hits
+                .into_iter()
+                .map(|t| {
+                    json!({
+                        "name": t.full_name,
+                        "connector": t.connector_name,
+                        "description": t.description,
+                        "parameters": t.input_schema,
+                    })
+                })
+                .collect();
+            ToolOutcome::ok(serde_json::to_string_pretty(&payload).unwrap_or_default())
+        }
+        MCP_CALL_TOOL => {
+            let Some(target_name) = str_arg("name").filter(|s| !s.trim().is_empty()) else {
+                return ToolOutcome::err("missing 'name'");
+            };
+            let tool_args = args.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let Some(pool) = &ctx.req.mcp_pool else {
+                return ToolOutcome::err("No MCP connectors are connected.");
+            };
+            match pool.call_tool(&target_name, tool_args).await {
+                Ok(out) => ToolOutcome::ok(out),
+                Err(e) => ToolOutcome::err(format!("MCP tool '{target_name}' failed: {e:#}")),
+            }
         }
         WEB_SEARCH | "websearch" | "search_web" | "google_search" => {
             let query = ["query", "q", "Query", "search_query"]
@@ -805,10 +1301,127 @@ async fn run_tool(ctx: &TurnCtx, name: &str, args: &Value) -> ToolOutcome {
                 Err(e) => ToolOutcome::err(format_ssh_err(&host, &e)),
             }
         }
+        SSH_EDIT_FILE => {
+            let Some(host_q) = str_arg("host").filter(|s| !s.trim().is_empty()) else {
+                return ToolOutcome::err("missing 'host'");
+            };
+            let Some(path) = str_arg("path").filter(|s| !s.trim().is_empty()) else {
+                return ToolOutcome::err("missing 'path'");
+            };
+            let edits = match parse_edit_specs(args) {
+                Ok(e) => e,
+                Err(msg) => return ToolOutcome::err(msg),
+            };
+            let use_sudo = args.get("sudo").and_then(Value::as_bool).unwrap_or(false);
+            let Some(host) = resolve_ssh_host(ctx, &host_q, args) else {
+                return ToolOutcome::err(unknown_ssh_host_msg(ctx, &host_q));
+            };
+            let orig = match tokio::select! {
+                biased;
+                _ = ctx.cancelled() => return ToolOutcome::err("Cancelled"),
+                r = star_workspace::ssh::read_remote_file(&host, &path, None, None) => r,
+            } {
+                Ok(t) => t,
+                Err(e) => return ToolOutcome::err(format_ssh_err(&host, &e)),
+            };
+            let edited = match crate::edit::apply_edits_in_memory(&orig, &path, &edits) {
+                Ok(res) => res,
+                Err(e) => return ToolOutcome::err(e),
+            };
+            match tokio::select! {
+                biased;
+                _ = ctx.cancelled() => return ToolOutcome::err("Cancelled"),
+                r = star_workspace::ssh::write_remote_file(&host, &path, &edited.new_content, use_sudo) => r,
+            } {
+                Ok(_) => ToolOutcome::ok(format!(
+                    "Edited {}:{} ({} replacement{}).\n\n{}",
+                    host.name,
+                    path,
+                    edited.replacements,
+                    if edited.replacements == 1 { "" } else { "s" },
+                    edited.unified_diff
+                )),
+                Err(e) => ToolOutcome::err(format_ssh_err(&host, &e)),
+            }
+        }
+        other if other.starts_with("mcp__") => {
+            let Some(pool) = &ctx.req.mcp_pool else {
+                return ToolOutcome::err(format!("MCP tool '{other}' is not connected."));
+            };
+            match pool.call_tool(other, args.clone()).await {
+                Ok(out) => ToolOutcome::ok(out),
+                Err(e) => ToolOutcome::err(format!("MCP tool '{other}' failed: {e:#}")),
+            }
+        }
         other => ToolOutcome::err(format!(
-            "Unknown tool '{other}'. Do not call '{other}' again. Available tools: read_file, write_file, list_dir, run_command, web_search, ssh_list_hosts, ssh_exec, ssh_install, ssh_read_file, ssh_write_file."
+            "Unknown tool '{other}'. Do not call '{other}' again. Available tools: read_file, edit_file, apply_patch, write_file, grep_search, glob, list_dir, run_command, web_search, load_skill, update_todo_list, spawn_subagent, ssh_list_hosts, ssh_exec, ssh_install, ssh_read_file, ssh_write_file, ssh_edit_file."
         )),
     }
+}
+
+pub fn parse_edit_specs(args: &Value) -> Result<Vec<crate::edit::SingleEdit>, String> {
+    if let Some(arr) = args.get("edits").and_then(Value::as_array) {
+        if arr.is_empty() {
+            return Err("'edits' array cannot be empty.".into());
+        }
+        let mut out = Vec::with_capacity(arr.len());
+        for (i, item) in arr.iter().enumerate() {
+            let old_string = item
+                .get("old_string")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("edits[{i}] missing 'old_string'"))?
+                .to_string();
+            let new_string = item
+                .get("new_string")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("edits[{i}] missing 'new_string'"))?
+                .to_string();
+            let replace_all = item.get("replace_all").and_then(Value::as_bool).unwrap_or(false);
+            out.push(crate::edit::SingleEdit { old_string, new_string, replace_all });
+        }
+        return Ok(out);
+    }
+    let old_string = args
+        .get("old_string")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing 'old_string' (or 'edits' array)".to_string())?
+        .to_string();
+    let new_string = args
+        .get("new_string")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "missing 'new_string'".to_string())?
+        .to_string();
+    let replace_all = args.get("replace_all").and_then(Value::as_bool).unwrap_or(false);
+    Ok(vec![crate::edit::SingleEdit { old_string, new_string, replace_all }])
+}
+
+fn collect_glob_rules_note(ctx: &TurnCtx, cwd: &Path, abs: &Path) -> Option<String> {
+    let wi = ctx.req.workspace_instructions.as_ref()?;
+    if wi.glob_rules.is_empty() {
+        return None;
+    }
+    let rel = abs
+        .strip_prefix(&wi.root)
+        .or_else(|_| abs.strip_prefix(cwd))
+        .unwrap_or(abs)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let matches = wi.matching_glob_rules(&rel);
+    if matches.is_empty() {
+        return None;
+    }
+    let mut applied = ctx.applied_rule_files.lock().unwrap_or_else(|p| p.into_inner());
+    let mut note = String::new();
+    for rule in matches {
+        if applied.insert(rule.path.clone()) {
+            note.push_str(&format!(
+                "\n\n<applicable_rule path=\"{}\">\n{}\n</applicable_rule>",
+                rule.path,
+                rule.content.trim()
+            ));
+        }
+    }
+    if note.is_empty() { None } else { Some(note) }
 }
 
 fn redact_tool_args(args: &Value) -> Value {
@@ -1146,6 +1759,7 @@ async fn run_command(ctx: &TurnCtx, cwd: &Path, command: &str, timeout: Duration
         Err(e) => return ToolOutcome::err(format!("Failed to start command: {e}")),
     };
     let pid = child.id();
+    let mut job_guard = pid.and_then(|p| star_workspace::JobGuard::attach(p).ok());
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
     let out_task = tokio::spawn(async move {
@@ -1176,6 +1790,9 @@ async fn run_command(ctx: &TurnCtx, cwd: &Path, command: &str, timeout: Duration
         },
     };
     if !matches!(end, End::Exited(_)) {
+        if let Some(mut job) = job_guard.take() {
+            job.terminate();
+        }
         crate::cli::kill_tree(pid, &mut child).await;
     }
     let stdout = String::from_utf8_lossy(&out_task.await.unwrap_or_default()).to_string();
@@ -1422,8 +2039,8 @@ mod tests {
     fn make_ctx(ssh_hosts: Vec<SshHostConfig>) -> TurnCtx {
         let (tx, _rx) = mpsc::unbounded_channel();
         let (_cancel_tx, cancel) = watch::channel(false);
-        TurnCtx {
-            req: RunRequest {
+        TurnCtx::new(
+            RunRequest {
                 thread_id: "t1".into(),
                 run_id: "r1".into(),
                 cwd: None,
@@ -1451,12 +2068,19 @@ mod tests {
                 read_only_tools: false,
                 system_override: None,
                 custom_instructions: None,
+                attachments: vec![],
+                turn_mode: TurnMode::Normal,
+                workspace_instructions: None,
+                mcp_pool: None,
+                data_dir: None,
+                skills: vec![],
             },
             tx,
-            gate: Arc::new(AutoDecline),
+            Arc::new(AutoDecline),
             cancel,
-            http: reqwest::Client::new(),
-        }
+            reqwest::Client::new(),
+            vec![],
+        )
     }
 
     #[test]
@@ -1506,20 +2130,31 @@ mod tests {
     #[test]
     fn subagent_tool_visibility_respects_depth_and_read_only() {
         let mut ctx = make_ctx(vec![]);
-        let top_names: Vec<&str> = tool_specs_for(&ctx).into_iter().map(|s| s.name).collect();
-        assert!(top_names.contains(&SPAWN_SUBAGENT));
-        assert!(top_names.contains(&WRITE_FILE));
+        let top_names: Vec<String> = tool_specs_for(&ctx).into_iter().map(|s| s.name).collect();
+        assert!(top_names.iter().any(|n| n == SPAWN_SUBAGENT));
+        assert!(top_names.iter().any(|n| n == WRITE_FILE));
+        assert!(top_names.iter().any(|n| n == EDIT_FILE));
+        assert!(top_names.iter().any(|n| n == GREP_SEARCH));
 
         ctx.req.read_only_tools = true;
-        let ro_names: Vec<&str> = tool_specs_for(&ctx).into_iter().map(|s| s.name).collect();
-        assert!(ro_names.contains(&READ_FILE));
-        assert!(!ro_names.contains(&WRITE_FILE));
-        assert!(!ro_names.contains(&RUN_COMMAND));
+        let ro_names: Vec<String> = tool_specs_for(&ctx).into_iter().map(|s| s.name).collect();
+        assert!(ro_names.iter().any(|n| n == READ_FILE));
+        assert!(ro_names.iter().any(|n| n == GREP_SEARCH));
+        assert!(!ro_names.iter().any(|n| n == WRITE_FILE));
+        assert!(!ro_names.iter().any(|n| n == EDIT_FILE));
+        assert!(!ro_names.iter().any(|n| n == RUN_COMMAND));
 
         ctx.req.read_only_tools = false;
+        ctx.req.turn_mode = TurnMode::Plan;
+        let plan_names: Vec<String> = tool_specs_for(&ctx).into_iter().map(|s| s.name).collect();
+        assert!(plan_names.iter().any(|n| n == READ_FILE));
+        assert!(plan_names.iter().any(|n| n == UPDATE_TODO_LIST));
+        assert!(!plan_names.iter().any(|n| n == EDIT_FILE));
+
+        ctx.req.turn_mode = TurnMode::Normal;
         ctx.req.subagent_depth = MAX_SUBAGENT_DEPTH;
-        let deep_names: Vec<&str> = tool_specs_for(&ctx).into_iter().map(|s| s.name).collect();
-        assert!(!deep_names.contains(&SPAWN_SUBAGENT));
+        let deep_names: Vec<String> = tool_specs_for(&ctx).into_iter().map(|s| s.name).collect();
+        assert!(!deep_names.iter().any(|n| n == SPAWN_SUBAGENT));
     }
 
     #[tokio::test]

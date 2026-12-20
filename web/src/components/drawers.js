@@ -5,9 +5,10 @@
 import { state, on, setUI, activeSummary, contextCwd, projectById } from '../store.js'
 import {
   newThread, openThread, openHub, openSettings, toggleUI, openExplorer, fileManagerName, settleThread, stop,
+  rewindThread, handoffThread,
 } from '../actions.js'
 import { api } from '../api.js'
-import { icon, esc, el, armed, toast, fmtTime, relTime } from '../util.js'
+import { icon, esc, el, openPopover, closePopover, toast, fmtTime, relTime } from '../util.js'
 import { providerLogoHtml } from '../modelLogos.js'
 import { openModal } from './modal.js'
 import { openAddProject } from './addProject.js'
@@ -94,7 +95,7 @@ export function mountDiffDrawer(root) {
             <div class="checkpoint" data-cp="${esc(c.id)}">
               ${icon('history')}
               <span class="grow"><span class="truncate" style="display:block">${esc(c.label)}</span><span class="sub">${esc(c.gitRef ? c.gitRef.slice(0, 10) : '')}${c.gitRef ? ' · ' : ''}${esc(fmtTime(c.createdAt))}</span></span>
-              <button type="button" class="btn sm btn-quiet" data-rollback="${esc(c.id)}">${icon('arrow-back-up')}Rollback</button>
+              <button type="button" class="btn sm btn-quiet" data-rewind-menu="${esc(c.id)}" aria-haspopup="menu" aria-expanded="false">${icon('arrow-back-up')}<span>Rewind</span>${icon('chevron-down', 'ti-xs')}</button>
             </div>`).join('')}</div>`
         : `<div class="drawer-empty" style="padding:14px 8px">Checkpoints appear after each completed run.</div>`
     }
@@ -120,18 +121,26 @@ export function mountDiffDrawer(root) {
       if (target) target.scrollIntoView({ block: 'start', behavior: 'smooth' })
       return
     }
-    const rb = e.target.closest('[data-rollback]')
-    if (rb && state.activeThreadId) {
-      if (!armed(rb, `${icon('alert-triangle')}Confirm`)) return
-      rb.disabled = true
-      try {
-        await api.rollback(state.activeThreadId, rb.dataset.rollback)
-        toast('Workspace rolled back', 'ok')
+    const rw = e.target.closest('[data-rewind-menu]')
+    if (rw && state.activeThreadId) {
+      const cpId = rw.dataset.rewindMenu
+      const tid = state.activeThreadId
+      const box = el(`<div class="rewind-menu">
+        <div class="menu-label">${icon('arrow-back-up', 'ti-sm')}<span class="grow">Rewind options</span></div>
+        <button type="button" class="menu-item" data-rw="both">${icon('history')}<span class="grow">Code &amp; conversation<span class="sub">Restore files + trim later messages</span></span></button>
+        <button type="button" class="menu-item" data-rw="code-only">${icon('file-diff')}<span class="grow">Code only<span class="sub">Restore files, keep chat messages</span></span></button>
+        <button type="button" class="menu-item" data-rw="conversation-only">${icon('message')}<span class="grow">Conversation only<span class="sub">Trim later messages, keep files</span></span></button>
+      </div>`)
+      box.addEventListener('click', async (ev) => {
+        const mode = ev.target.closest('[data-rw]')?.dataset.rw
+        if (!mode) return
+        closePopover()
+        rw.disabled = true
+        await rewindThread(tid, cpId, mode)
+        rw.disabled = false
         load()
-      } catch (err) {
-        toast(`Rollback failed: ${err.message}`, 'error')
-        rb.disabled = false
-      }
+      })
+      openPopover(rw, box, { placement: 'bottom', align: 'end' })
     }
   })
 
@@ -181,6 +190,7 @@ export function mountPalette() {
       list.unshift({ group: 'Actions', icon: 'player-stop', label: 'Stop current run', run: () => stop() })
     }
     if (s && s.status !== 'settled') list.push({ group: 'Actions', icon: 'archive', label: 'Settle this thread', run: () => settleThread(s.id) })
+    if (s) list.push({ group: 'Actions', icon: 'git-branch', label: 'Handoff to fresh thread', hint: '/handoff', run: () => handoffThread(s.id) })
     for (const t of state.threads) {
       const p = t.projectId ? projectById(t.projectId) : null
       list.push({ group: 'Threads', icon: t.status === 'settled' ? 'archive' : 'message', label: t.title || 'Untitled thread', hint: `${p ? p.name + ' · ' : ''}${relTime(t.updatedAt)}`, run: () => openThread(t.id) })

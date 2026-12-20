@@ -1,5 +1,8 @@
+pub mod files;
 pub mod git;
 pub mod hub;
+pub mod instructions;
+pub mod process;
 pub mod pty;
 pub mod ssh;
 pub mod telemetry;
@@ -9,11 +12,19 @@ pub mod vault;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
-pub use git::{capture_checkpoint, create_worktree, inspect_diff, rollback_checkpoint};
+pub use files::{list_workspace_files, search_workspace_files};
+pub use git::{
+    capture_checkpoint, create_worktree, inspect_diff, remove_worktree, rollback_checkpoint,
+};
 pub use hub::{
     create_skill, delete_skill_by_id, discover_external_connectors, discover_skills,
     inspect_project_prs,
 };
+pub use instructions::{
+    DEFAULT_MAX_RULE_BYTES, LoadedRule, SkillSummary, WorkspaceInstructions,
+    discover_workspace_instructions, find_repo_root, load_skill_by_name, normalize_workspace_key,
+};
+pub use process::JobGuard;
 pub use pty::{PtyOutput, PtySession, ShellInfo, available_shells};
 pub use ssh::SshTerminalSession;
 pub use telemetry::TelemetryMonitor;

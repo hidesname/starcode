@@ -2,6 +2,7 @@
 name = "star-providers"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
@@ -9,10 +10,15 @@ async-trait.workspace = true
 base64.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
+globset.workspace = true
+grep-regex.workspace = true
+grep-searcher.workspace = true
+ignore.workspace = true
 reqwest.workspace = true
 ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+similar.workspace = true
 star-protocol.workspace = true
 star-workspace.workspace = true
 tokio.workspace = true

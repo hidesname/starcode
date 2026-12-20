@@ -19,8 +19,8 @@ use axum::{
 use serde_json::{Value, json};
 use star_protocol::{SshExecResult, SshHostConfig, SshHostView};
 use star_providers::tools::{
-    SSH_EXEC, SSH_INSTALL, SSH_LIST_HOSTS, SSH_READ_FILE, SSH_WRITE_FILE, format_ssh_err,
-    resolve_ssh_host_from_list, ssh_tool_specs,
+    SSH_EDIT_FILE, SSH_EXEC, SSH_INSTALL, SSH_LIST_HOSTS, SSH_READ_FILE, SSH_WRITE_FILE,
+    format_ssh_err, parse_edit_specs, resolve_ssh_host_from_list, ssh_tool_specs,
 };
 
 use crate::state::AppState;
@@ -259,9 +259,47 @@ async fn call_tool(state: &AppState, name: &str, args: &Value) -> Value {
                 Err(e) => tool_result(format_ssh_err(&host, &e), true),
             }
         }
+        SSH_EDIT_FILE => {
+            let Some(host_q) = str_arg("host").filter(|s| !s.trim().is_empty()) else {
+                return tool_result("missing 'host'".into(), true);
+            };
+            let Some(path) = str_arg("path").filter(|s| !s.trim().is_empty()) else {
+                return tool_result("missing 'path'".into(), true);
+            };
+            let edits = match parse_edit_specs(args) {
+                Ok(e) => e,
+                Err(msg) => return tool_result(msg, true),
+            };
+            let use_sudo = args.get("sudo").and_then(Value::as_bool).unwrap_or(false);
+            let Some(host) = resolve_ssh_host_from_list(&saved, &host_q, args) else {
+                return tool_result(unknown_host_message(&saved, &host_q), true);
+            };
+            let orig = match star_workspace::ssh::read_remote_file(&host, &path, None, None).await {
+                Ok(t) => t,
+                Err(e) => return tool_result(format_ssh_err(&host, &e), true),
+            };
+            let edited = match star_providers::edit::apply_edits_in_memory(&orig, &path, &edits) {
+                Ok(res) => res,
+                Err(e) => return tool_result(e, true),
+            };
+            match star_workspace::ssh::write_remote_file(&host, &path, &edited.new_content, use_sudo).await {
+                Ok(_) => tool_result(
+                    format!(
+                        "Edited {}:{} ({} replacement{}).\n\n{}",
+                        host.name,
+                        path,
+                        edited.replacements,
+                        if edited.replacements == 1 { "" } else { "s" },
+                        edited.unified_diff
+                    ),
+                    false,
+                ),
+                Err(e) => tool_result(format_ssh_err(&host, &e), true),
+            }
+        }
         other => tool_result(
             format!(
-                "Unknown SSH MCP tool '{other}'. Available tools: ssh_list_hosts, ssh_exec, ssh_install, ssh_read_file, ssh_write_file."
+                "Unknown SSH MCP tool '{other}'. Available tools: ssh_list_hosts, ssh_exec, ssh_install, ssh_read_file, ssh_write_file, ssh_edit_file."
             ),
             true,
         ),

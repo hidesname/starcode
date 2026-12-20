@@ -21,6 +21,7 @@ export const state = {
   threads: [], // ThreadSummary[]
   providers: [], // ProviderView[]
   sshHosts: [], // SshHostView[]
+  trustedWorkspaces: [], // normalized trusted paths
   settings: null, // AppSettings
 
   // Routing & history stack
@@ -39,6 +40,7 @@ export const state = {
     selection: null, // ModelSelection
     permissionMode: null,
     createWorktree: false,
+    turnMode: 'normal', // 'normal' | 'plan'
   },
   sending: false,
 
@@ -121,6 +123,17 @@ export function contextCwd() {
   if (s && s.worktreePath) return s.worktreePath
   const p = contextProject()
   return p ? p.path : null
+}
+
+export function normalizePathKey(raw) {
+  if (!raw) return ''
+  return String(raw).replace(/^\\\\\?\\/, '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+
+export function isWorkspaceTrusted(path) {
+  const key = normalizePathKey(path)
+  if (!key) return false
+  return (state.trustedWorkspaces || []).some((p) => normalizePathKey(p) === key)
 }
 
 export function isRunning(summary = activeSummary()) {
@@ -229,6 +242,7 @@ export function applySnapshot(snap) {
   state.threads = snap.threads || []
   state.providers = snap.providers || []
   state.sshHosts = snap.sshHosts || []
+  state.trustedWorkspaces = snap.trustedWorkspaces || []
   state.settings = snap.settings || state.settings
   if (state.settings && typeof state.settings.confirmDeleteThread === 'boolean') {
     state.ui.confirmDeleteThread = state.settings.confirmDeleteThread
@@ -240,6 +254,7 @@ export function applySnapshot(snap) {
   emit('threads')
   emit('providers')
   emit('sshHosts')
+  emit('trust')
   emit('settings')
 }
 
@@ -409,6 +424,33 @@ export function applyServerEvent(ev) {
         if (!state.detail.checkpoints.some((x) => x.id === c.id)) state.detail.checkpoints.push(c)
         emit('checkpoints')
       }
+      break
+    }
+
+    case 'todos_updated': {
+      if (state.detail && state.detail.summary.id === ev.thread_id) {
+        state.detail.todos = ev.todos || []
+        emit('todos', state.detail.todos)
+      }
+      break
+    }
+
+    case 'queue_updated': {
+      if (state.detail && state.detail.summary.id === ev.thread_id) {
+        state.detail.queuedMessages = ev.queued || []
+        emit('queue', state.detail.queuedMessages)
+      }
+      break
+    }
+
+    case 'trusted_workspaces_updated': {
+      state.trustedWorkspaces = ev.paths || []
+      emit('trust', state.trustedWorkspaces)
+      break
+    }
+
+    case 'thread_rewound': {
+      emit('thread:rewound', ev.thread_id)
       break
     }
 

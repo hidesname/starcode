@@ -1,25 +1,52 @@
 use crate::error::ApiError;
 use crate::state::{AppState, ServerApprovalGate};
 use star_protocol::{
-    ChatMessage, Checkpoint, MessageRole, SendMessageRequest, ServerEvent, ThreadStatus, ToolStep,
-    ToolStepStatus,
+    ChatMessage, Checkpoint, MessageRole, QueuedMessageView, SendMessageRequest, ServerEvent,
+    ThreadStatus, ToolStep, ToolStepStatus, TurnMode,
 };
 use star_providers::{AgentEvent, RunRequest};
 use star_store::{ThreadUpdate, new_id, now_rfc3339};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::{mpsc, watch};
 use tracing::warn;
 
+pub enum DispatchResult {
+    Started {
+        user_message: ChatMessage,
+        run_id: String,
+    },
+    Queued {
+        item: QueuedMessageView,
+    },
+}
+
 /// Dispatch a user message on a thread, persist it, and stream the provider turn asynchronously.
+/// When `req.queue_if_running` is true and a turn is already active, enqueues the message as a
+/// follow-up instead of interrupting the active turn.
 pub async fn dispatch_user_message(
     state: AppState,
     thread_id: String,
     req: SendMessageRequest,
-) -> Result<(ChatMessage, String), ApiError> {
+) -> Result<DispatchResult, ApiError> {
     let text = req.text.trim().to_string();
-    if text.is_empty() {
-        return Err(ApiError::bad_request("Message text cannot be empty"));
+    if text.is_empty() && req.attachments.is_empty() {
+        return Err(ApiError::bad_request("Message text or attachment is required"));
+    }
+
+    // Fast path: queue follow-up while another turn is actively streaming on this thread.
+    if req.queue_if_running {
+        let is_running = state
+            .active_runs
+            .lock()
+            .map(|r| r.contains_key(&thread_id))
+            .unwrap_or(false);
+        if is_running {
+            let item = state.enqueue_turn(&thread_id, req);
+            return Ok(DispatchResult::Queued { item });
+        }
     }
 
     // Resolve model selection & provider credentials (including auto-refreshing OAuth tokens
@@ -27,6 +54,7 @@ pub async fn dispatch_user_message(
     let initial_thread = state.store.get_thread(&thread_id)?;
     let requested_model_selection = req
         .model_selection
+        .clone()
         .unwrap_or_else(|| initial_thread.model_selection.clone());
     let provider = crate::auth_manager::resolve_provider_for_run(
         &state,
@@ -34,22 +62,78 @@ pub async fn dispatch_user_message(
     )
     .await?;
 
+    let cwd_pre = state
+        .resolve_thread_cwd_checked(&thread_id)
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+
+    // Discover trust-gated workspace rules & skills outside the synchronous `active_runs` lock.
+    let (workspace_instructions, skills) = if let Some(ref dir) = cwd_pre {
+        let dir_str = dir.to_string_lossy().to_string();
+        let trusted = state.store.is_workspace_trusted(&dir_str).unwrap_or(false);
+        let dir_bg = dir.clone();
+        let projects = state.store.list_projects().unwrap_or_default();
+        let data_dir = state.data_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let wi = star_workspace::instructions::discover_workspace_instructions(
+                &dir_bg,
+                trusted,
+                star_workspace::instructions::DEFAULT_MAX_RULE_BYTES,
+            );
+            let mut sk = star_workspace::discover_skills(&projects, &data_dir);
+            if !trusted {
+                sk.retain(|s| s.scope != "project");
+            }
+            (Some(wi), sk)
+        })
+        .await
+        .unwrap_or((None, Vec::new()))
+    } else {
+        (None, Vec::new())
+    };
+
+    // Capture a pre-turn baseline checkpoint if this is the first turn in a Git repo and auto-checkpoints are on.
+    let settings = state.store.get_settings().unwrap_or_default();
+    let mut pre_turn_cp: Option<Checkpoint> = None;
+    if settings.auto_checkpoints {
+        if let Some(ref dir) = cwd_pre {
+            let has_any_cp = state
+                .store
+                .list_checkpoints(&thread_id)
+                .map(|v| !v.is_empty())
+                .unwrap_or(true);
+            if !has_any_cp {
+                let cp_id = new_id();
+                if let Ok(Some(git_ref)) = star_workspace::capture_checkpoint(dir, &cp_id).await {
+                    pre_turn_cp = Some(Checkpoint {
+                        id: cp_id,
+                        thread_id: thread_id.clone(),
+                        run_id: "baseline".into(),
+                        label: "Before first turn".into(),
+                        git_ref: Some(git_ref),
+                        message_id: None,
+                        created_at: now_rfc3339(),
+                    });
+                }
+            }
+        }
+    }
+
     // Serialize the synchronous replacement with Stop and final status publication.
-    let mut runs = state.active_runs.lock().map_err(|_| ApiError::internal("Run registry unavailable"))?;
+    let mut runs = state
+        .active_runs
+        .lock()
+        .map_err(|_| ApiError::internal("Run registry unavailable"))?;
     let thread = state.store.get_thread(&thread_id)?;
 
-    // Apply requested model selection / permission mode overrides onto the thread.
     let model_selection = requested_model_selection;
     let permission_mode = req
         .permission_mode
         .unwrap_or_else(|| thread.permission_mode.clone());
+    let turn_mode = req.turn_mode.clone();
+    let attachments = req.attachments.clone();
+    let cwd = cwd_pre.map(|p| p.to_string_lossy().to_string());
 
-    let cwd = state
-        .resolve_thread_cwd_checked(&thread_id)
-        .map_err(|e| ApiError::bad_request(e.to_string()))?
-        .map(|p| p.to_string_lossy().to_string());
-
-    let existing_messages = state.store.list_messages(&thread_id)?;
+    let mut existing_messages = state.store.list_messages(&thread_id)?;
     cancel_previous(&state, &thread_id, runs.remove(&thread_id));
     let new_title = if existing_messages.is_empty()
         && (thread.title == "New thread" || thread.title.trim().is_empty())
@@ -58,6 +142,49 @@ pub async fn dispatch_user_message(
     } else {
         None
     };
+
+    // Automatic Context Epoch compaction when the active epoch exceeds 80% of the model's effective window.
+    let context_window = provider
+        .models
+        .iter()
+        .find(|m| m.id == model_selection.model_id)
+        .and_then(|m| m.context_window);
+    if star_providers::compaction::needs_compaction(&existing_messages, context_window) {
+        if let Some((to_summarize, _tail)) =
+            star_providers::compaction::split_for_compaction(&existing_messages, context_window)
+        {
+            let summary_text =
+                star_providers::compaction::deterministic_fallback_summary(&to_summarize, None);
+            let compact_msg = ChatMessage {
+                id: new_id(),
+                thread_id: thread_id.clone(),
+                run_id: None,
+                role: MessageRole::System,
+                text: summary_text,
+                reasoning: None,
+                reasoning_ms: None,
+                tool_steps: vec![],
+                model_label: Some("Context compacted".into()),
+                input_tokens: None,
+                output_tokens: None,
+                cost_usd: None,
+                duration_ms: None,
+                tokens_per_sec: None,
+                attachments: vec![],
+                parent_id: None,
+                turn_mode: TurnMode::Normal,
+                is_compaction: true,
+                created_at: now_rfc3339(),
+            };
+            if let Ok(saved_compact) = state.store.add_message(&compact_msg) {
+                state.broadcast(ServerEvent::MessageAdded {
+                    thread_id: thread_id.clone(),
+                    message: saved_compact.clone(),
+                });
+                existing_messages.push(saved_compact);
+            }
+        }
+    }
 
     let run_id = new_id();
     let model_label = provider
@@ -83,6 +210,10 @@ pub async fn dispatch_user_message(
         cost_usd: None,
         duration_ms: None,
         tokens_per_sec: None,
+        attachments: attachments.clone(),
+        parent_id: existing_messages.last().map(|m| m.id.clone()),
+        turn_mode: turn_mode.clone(),
+        is_compaction: false,
         created_at: now_ts.clone(),
     };
     let assistant_draft = ChatMessage {
@@ -100,6 +231,10 @@ pub async fn dispatch_user_message(
         cost_usd: None,
         duration_ms: None,
         tokens_per_sec: None,
+        attachments: vec![],
+        parent_id: Some(user_draft.id.clone()),
+        turn_mode: turn_mode.clone(),
+        is_compaction: false,
         created_at: now_ts,
     };
 
@@ -116,6 +251,13 @@ pub async fn dispatch_user_message(
         &user_draft,
         &assistant_draft,
     )?;
+
+    if let Some(mut cp) = pre_turn_cp {
+        cp.message_id = Some(user_msg.id.clone());
+        if let Ok(saved_cp) = state.store.add_checkpoint(&cp) {
+            state.broadcast(ServerEvent::CheckpointAdded { checkpoint: saved_cp });
+        }
+    }
 
     let live_msg = Arc::new(std::sync::Mutex::new(assistant_placeholder.clone()));
     state.set_live_message(&thread_id, live_msg.clone());
@@ -152,7 +294,6 @@ pub async fn dispatch_user_message(
         text.clone()
     };
 
-    let settings = state.store.get_settings().unwrap_or_default();
     let (ssh_hosts, ssh_mcp) = if settings.enable_ssh_tools {
         (
             state.store.list_ssh_hosts().unwrap_or_default(),
@@ -185,6 +326,12 @@ pub async fn dispatch_user_message(
         read_only_tools: false,
         system_override: None,
         custom_instructions,
+        attachments,
+        turn_mode,
+        workspace_instructions,
+        mcp_pool: Some(state.mcp_pool.clone()),
+        data_dir: Some(state.data_dir.clone()),
+        skills,
     };
 
     let state_bg = state.clone();
@@ -201,7 +348,10 @@ pub async fn dispatch_user_message(
         .await;
     });
 
-    Ok((user_msg, run_id_bg))
+    Ok(DispatchResult::Started {
+        user_message: user_msg,
+        run_id: run_id_bg,
+    })
 }
 
 struct LiveMessageGuard {
@@ -465,6 +615,9 @@ async fn execute_turn_task(
                     step,
                 });
             }
+            AgentEvent::TodosUpdated(todos) => {
+                state.set_thread_todos(&thread_id, todos);
+            }
             AgentEvent::ApprovalNeeded(_req) => {
                 // Handled authoritatively by ServerApprovalGate::request_approval.
             }
@@ -606,6 +759,7 @@ async fn execute_turn_task(
                     run_id: run_id.clone(),
                     label: format!("Checkpoint {}", existing_count + 1),
                     git_ref: Some(git_ref),
+                    message_id: Some(assistant_msg.id.clone()),
                     created_at: now_rfc3339(),
                 };
                 checkpoint = Some(cp);
@@ -628,10 +782,28 @@ async fn execute_turn_task(
         state.broadcast(ServerEvent::ThreadUpdated { thread });
     }
     state.broadcast(ServerEvent::RunFinished {
-        thread_id,
+        thread_id: thread_id.clone(),
         run_id,
         message: assistant_msg,
     });
+    drop(runs);
+
+    // Drain the next queued follow-up message on this thread if any exist.
+    if let Some(mut next) = state.pop_next_queued_turn(&thread_id) {
+        next.req.queue_if_running = false;
+        let fut = spawn_queued_dispatch(state.clone(), thread_id.clone(), next.req);
+        tokio::spawn(fut);
+    }
+}
+
+fn spawn_queued_dispatch(
+    state: AppState,
+    thread_id: String,
+    req: SendMessageRequest,
+) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+    Box::pin(async move {
+        let _ = dispatch_user_message(state, thread_id, req).await;
+    })
 }
 
 /// Cancel an active turn on `thread_id` and decline any pending approvals.
@@ -914,6 +1086,10 @@ mod tests {
             cost_usd: None,
             duration_ms: None,
             tokens_per_sec: None,
+            attachments: vec![],
+            parent_id: None,
+            turn_mode: TurnMode::Normal,
+            is_compaction: false,
             created_at: now_rfc3339(),
         }
     }

@@ -6,9 +6,10 @@ use std::collections::BTreeMap;
 use anyhow::{Result, anyhow, bail};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
-use star_protocol::MessageRole;
+use star_protocol::{MessageAttachment, MessageRole};
 
 use crate::sse::SseParser;
+use crate::stuck_detector::{StuckDetector, StuckVerdict};
 use crate::tools::{execute_tool_batch, parse_tool_args, tool_specs_for};
 use crate::{AgentEvent, TurnCtx, api_error_message, system_prompt};
 
@@ -140,13 +141,36 @@ fn tools_json(ctx: &TurnCtx) -> Value {
 
 fn initial_messages(ctx: &TurnCtx) -> Vec<Value> {
     let mut msgs = vec![json!({"role": "system", "content": system_prompt(ctx)})];
-    for (role, text) in ctx.conversation() {
-        let role = match role {
+    for (role, text, attachments) in ctx.conversation_multimodal() {
+        let role_str = match role {
             MessageRole::User => "user",
             MessageRole::Assistant => "assistant",
             MessageRole::System => continue, // folded into the system prompt
         };
-        msgs.push(json!({"role": role, "content": text}));
+        let images: Vec<(&str, &str)> = attachments
+            .iter()
+            .filter_map(|a| match a {
+                MessageAttachment::Image { mime_type, data_base64, .. } => {
+                    Some((mime_type.as_str(), data_base64.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        if role_str == "user" && !images.is_empty() {
+            let mut parts = Vec::with_capacity(images.len() + 1);
+            if !text.is_empty() {
+                parts.push(json!({"type": "text", "text": text}));
+            }
+            for (mime, b64) in images {
+                parts.push(json!({
+                    "type": "image_url",
+                    "image_url": { "url": format!("data:{mime};base64,{b64}") }
+                }));
+            }
+            msgs.push(json!({"role": "user", "content": parts}));
+        } else {
+            msgs.push(json!({"role": role_str, "content": text}));
+        }
     }
     msgs
 }
@@ -157,6 +181,7 @@ pub(crate) async fn run(ctx: &TurnCtx) -> Result<()> {
     let mut messages = initial_messages(ctx);
     let mut use_tools = true;
     let mut unknown_tool_streak: u32 = 0;
+    let mut stuck = StuckDetector::new(MAX_STEPS);
     let (mut in_tok, mut out_tok, mut cost) = (None::<u64>, None::<u64>, None::<f64>);
     let reasoning_effort = ctx
         .effort()
@@ -165,6 +190,10 @@ pub(crate) async fn run(ctx: &TurnCtx) -> Result<()> {
 
     for _step in 0..MAX_STEPS {
         if ctx.is_cancelled() {
+            break;
+        }
+        if let StuckVerdict::Abort(reason) = stuck.record_step_boundary() {
+            ctx.emit(AgentEvent::TextDelta(format!("\n\n[{reason}]")));
             break;
         }
         let mut body = json!({
@@ -287,6 +316,8 @@ pub(crate) async fn run(ctx: &TurnCtx) -> Result<()> {
             .filter_map(|(c, err)| if err.is_none() { Some(c.clone()) } else { None })
             .collect();
         let mut outcomes = execute_tool_batch(ctx, &valid_calls).await.into_iter();
+        let mut stuck_hint: Option<String> = None;
+        let mut stuck_abort: Option<String> = None;
         for (call, err) in calls.iter().zip(parse_errors.into_iter()) {
             if ctx.is_cancelled() {
                 return Ok(());
@@ -304,7 +335,19 @@ pub(crate) async fn run(ctx: &TurnCtx) -> Result<()> {
             if !(is_err && output.starts_with("Unknown tool ")) {
                 all_unknown = false;
             }
+            match stuck.record_tool_outcome(&call.name, &call.arguments, &output, is_err) {
+                StuckVerdict::Warn(h) => stuck_hint = Some(h),
+                StuckVerdict::Abort(r) => stuck_abort = Some(r),
+                StuckVerdict::Ok => {}
+            }
             messages.push(json!({"role": "tool", "tool_call_id": call.id, "content": output}));
+        }
+        if let Some(reason) = stuck_abort {
+            ctx.emit(AgentEvent::TextDelta(format!("\n\n[{reason}]")));
+            break;
+        }
+        if let Some(hint) = stuck_hint {
+            messages.push(json!({"role": "user", "content": hint}));
         }
         if all_unknown {
             unknown_tool_streak += 1;
