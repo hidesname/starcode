@@ -4,6 +4,7 @@ use star_protocol::{
     ApprovalId, ApprovalRequest, ApprovalState, AuthMethodKind, BillingSource, BootstrapSnapshot,
     ChatMessage, ProviderAccountView, ProviderAuthState, ProviderId, ProviderView,
     QueuedMessageView, SendMessageRequest, ServerEvent, ThreadId, ThreadStatus, TodoItem,
+    UpdateCheckResult,
 };
 use star_providers::auth::oauth::{is_token_expired, needs_token_refresh, refresh_oauth_token};
 use star_providers::auth::registry::is_github_models;
@@ -57,7 +58,9 @@ pub struct AppState {
     pub active_logins: Arc<Mutex<HashMap<ProviderId, (u64, watch::Sender<bool>)>>>,
     pub auth_flows: AuthFlowManager,
     pub server_origin: Arc<Mutex<String>>,
+    pub latest_update: Arc<Mutex<Option<UpdateCheckResult>>>,
     pub mcp_token: String,
+    pub app_root: PathBuf,
     pub web_dir: PathBuf,
     pub data_dir: PathBuf,
 }
@@ -94,6 +97,11 @@ impl AppState {
         let mcp_token = load_or_create_mcp_token(&data_dir);
         let runner = ProviderRunner::new();
         let mcp_pool = Arc::new(McpClientPool::new(runner.http_client().clone()));
+        let app_root = web_dir
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(crate::resolve_app_root);
         Self {
             store,
             runner,
@@ -110,10 +118,22 @@ impl AppState {
             active_logins: Arc::new(Mutex::new(HashMap::new())),
             auth_flows: AuthFlowManager::new(),
             server_origin: Arc::new(Mutex::new("http://127.0.0.1:7410".into())),
+            latest_update: Arc::new(Mutex::new(None)),
             mcp_token,
+            app_root,
             web_dir,
             data_dir,
         }
+    }
+
+    pub fn set_latest_update(&self, update: UpdateCheckResult) {
+        if let Ok(mut guard) = self.latest_update.lock() {
+            *guard = Some(update);
+        }
+    }
+
+    pub fn latest_update(&self) -> Option<UpdateCheckResult> {
+        self.latest_update.lock().ok().and_then(|g| g.clone())
     }
 
     pub fn get_thread_todos(&self, thread_id: &str) -> Vec<TodoItem> {
@@ -492,6 +512,7 @@ impl AppState {
             settings: self.store.get_settings()?,
             ssh_hosts: self.store.list_ssh_host_views()?,
             trusted_workspaces: self.store.list_trusted_workspaces()?,
+            available_update: self.latest_update().filter(|u| u.update_available),
         })
     }
 

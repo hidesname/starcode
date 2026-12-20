@@ -17,6 +17,7 @@ import { mountDiffDrawer, mountTerminalDrawer, mountPalette } from './components
 import { mountHubView, HUB_META } from './components/hubView.js'
 import { mountContextMenu, closeContextMenu, hasContextMenu } from './components/contextMenu.js'
 import { closeTopModal, hasModal } from './components/modals/modal.js'
+import { openOwnerPortal } from './components/modals/ownerModal.js'
 import { applyAppearance, applySidebarGlass } from './lib/backgrounds.js'
 import { syncEmailBlurGlobal } from './components/modals/authFlowModal.js'
 
@@ -220,6 +221,13 @@ function bindKeys({ sidebar }) {
       return
     }
 
+    if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'o') {
+      e.preventDefault()
+      closePopover()
+      openOwnerPortal()
+      return
+    }
+
     if (e.altKey && !mod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault()
       if (e.key === 'ArrowLeft') goBack()
@@ -283,6 +291,9 @@ function bindSocket() {
       notifyThreadEvent(ev.thread_id, 'error', 'Run failed')
     } else if (ev.type === 'approval_updated' && ev.approval?.state === 'pending') {
       notifyThreadEvent(ev.approval.threadId, 'approval', 'Approval needed')
+    } else if (ev.type === 'update_available' && ev.update?.updateAvailable) {
+      const ver = ev.update.latestVersion || ev.update.latestTag || 'new build'
+      toast(`Star Code update available (${ver}) — open Settings → Maintenance`, 'info', 6000)
     }
     if (pendingReload && (ev.type === 'run_finished' || ev.type === 'run_error')) {
       pendingReload = false

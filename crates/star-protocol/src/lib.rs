@@ -729,6 +729,9 @@ fn default_terminal_scrollback() -> u32 {
 fn default_ssh_timeout_secs() -> u64 {
     60
 }
+fn default_update_channel() -> String {
+    "stable".into()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -853,6 +856,20 @@ pub struct AppSettings {
     /// Default SSH command execution timeout in seconds (`5..=900`).
     #[serde(default = "default_ssh_timeout_secs")]
     pub ssh_default_timeout_secs: u64,
+
+    // ── Updates & Minimal Privacy Telemetry ──
+    /// Update channel: `"stable"` (GitHub version tags) or `"nightly"` (latest push to `main`).
+    #[serde(default = "default_update_channel")]
+    pub update_channel: String,
+    /// Automatically check GitHub Releases for newer Star Code updates on launch.
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    /// Send a minimal anonymous install heartbeat (UUID, app version, OS, arch, channel — zero PII).
+    #[serde(default = "default_true")]
+    pub telemetry_enabled: bool,
+    /// Optional custom telemetry collector URL override (defaults to release build endpoint if set).
+    #[serde(default)]
+    pub telemetry_endpoint: String,
 }
 
 impl Default for AppSettings {
@@ -898,8 +915,93 @@ impl Default for AppSettings {
             custom_instructions: String::new(),
             enable_ssh_tools: true,
             ssh_default_timeout_secs: default_ssh_timeout_secs(),
+            update_channel: default_update_channel(),
+            auto_check_updates: true,
+            telemetry_enabled: true,
+            telemetry_endpoint: String::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckResult {
+    pub current_version: String,
+    #[serde(default)]
+    pub current_commit: Option<String>,
+    pub channel: String,
+    pub update_available: bool,
+    #[serde(default)]
+    pub latest_version: Option<String>,
+    #[serde(default)]
+    pub latest_tag: Option<String>,
+    #[serde(default)]
+    pub latest_commit: Option<String>,
+    #[serde(default)]
+    pub published_at: Option<String>,
+    #[serde(default)]
+    pub release_url: Option<String>,
+    #[serde(default)]
+    pub download_url: Option<String>,
+    #[serde(default)]
+    pub checksum_url: Option<String>,
+    #[serde(default)]
+    pub asset_name: Option<String>,
+    #[serde(default)]
+    pub asset_size_bytes: Option<u64>,
+    #[serde(default)]
+    pub release_notes: Option<String>,
+    #[serde(default)]
+    pub can_self_update: bool,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallUpdateRequest {
+    #[serde(default)]
+    pub channel: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallUpdateResult {
+    pub ok: bool,
+    pub message: String,
+    #[serde(default)]
+    pub restarted: bool,
+    #[serde(default)]
+    pub installed_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TelemetryPreview {
+    pub enabled: bool,
+    pub do_not_track: bool,
+    pub endpoint_configured: bool,
+    pub install_id: String,
+    pub payload: serde_json::Value,
+    pub fields_explanation: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerConfigView {
+    pub unlocked: bool,
+    #[serde(default)]
+    pub server_url: Option<String>,
+    pub has_admin_key: bool,
+    pub repo: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveOwnerConfigRequest {
+    pub server_url: String,
+    #[serde(default)]
+    pub admin_key: Option<String>,
 }
 
 /// Snapshot sent immediately on initial HTTP bootstrap or WebSocket connect.
@@ -915,6 +1017,8 @@ pub struct BootstrapSnapshot {
     pub ssh_hosts: Vec<SshHostView>,
     #[serde(default)]
     pub trusted_workspaces: Vec<String>,
+    #[serde(default)]
+    pub available_update: Option<UpdateCheckResult>,
 }
 
 /// Real-time events streamed from the Rust daemon to connected clients over `/ws`.
@@ -1006,6 +1110,10 @@ pub enum ServerEvent {
         session_id: String,
         chunk: String,
         exited: Option<i32>,
+    },
+    /// Sent when a newer Star Code GitHub release is detected.
+    UpdateAvailable {
+        update: UpdateCheckResult,
     },
     /// Sent when local `web/` files change so desktop/web clients hot-reload automatically.
     ReloadUi {

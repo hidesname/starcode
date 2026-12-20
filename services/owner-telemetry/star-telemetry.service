@@ -1,0 +1,19 @@
+[Unit]
+Description=Star Code Private Owner Telemetry & Analytics Dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/star-code-telemetry
+EnvironmentFile=/opt/star-code-telemetry/.env
+ExecStart=/usr/bin/node /opt/star-code-telemetry/server.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/star-code-telemetry/data
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

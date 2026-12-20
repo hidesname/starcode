@@ -1,0 +1,643 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Star Code — Owner Analytics</title>
+  <style>
+    :root {
+      --bg: #040404;
+      --surface-1: #0c0c0d;
+      --surface-2: #141416;
+      --surface-3: #1c1d20;
+      --surface-hover: #23252a;
+      --text: #f3f4f6;
+      --text-2: #9ca3af;
+      --text-3: #6b7280;
+      --accent: #529bff;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .tabular { font-variant-numeric: tabular-nums; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* Login Gate */
+    .gate-wrap {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .gate-card {
+      width: 100%;
+      max-width: 400px;
+      background: var(--surface-1);
+      border-radius: 18px;
+      padding: 28px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+    }
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .brand-dot {
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #529bff, #2563eb);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 14px;
+      color: #fff;
+    }
+    .gate-title { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
+    .gate-sub { margin: 0 0 20px; color: var(--text-2); font-size: 13px; }
+    .field-label { display: block; font-size: 12px; color: var(--text-2); margin-bottom: 6px; }
+    .input {
+      width: 100%;
+      background: var(--surface-2);
+      color: var(--text);
+      border: none;
+      border-radius: 10px;
+      padding: 11px 13px;
+      font-size: 14px;
+      outline: none;
+    }
+    .input:focus { box-shadow: 0 0 0 2px rgba(82, 155, 255, 0.45); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      border: none;
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      color: var(--text);
+      background: var(--surface-3);
+      transition: background 120ms ease;
+    }
+    .btn:hover { background: var(--surface-hover); }
+    .btn-primary {
+      background: var(--accent);
+      color: #051124;
+      font-weight: 600;
+    }
+    .btn-primary:hover { background: #6aa9ff; }
+    .btn-full { width: 100%; margin-top: 14px; padding: 11px; }
+    .err-msg {
+      margin-top: 12px;
+      color: var(--red);
+      font-size: 12.5px;
+      min-height: 18px;
+    }
+
+    /* Main Dashboard */
+    .shell {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 28px 24px 56px;
+    }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 12px; }
+    .topbar h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: var(--surface-2);
+      color: var(--text-2);
+    }
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 8px rgba(52, 211, 153, 0.7);
+    }
+    .topbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .kpi {
+      background: var(--surface-1);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+    }
+    .kpi-label { font-size: 12px; color: var(--text-2); margin-bottom: 6px; }
+    .kpi-value { font-size: 28px; font-weight: 650; letter-spacing: -0.03em; line-height: 1.15; }
+    .kpi-sub { font-size: 12px; color: var(--text-3); margin-top: 6px; }
+
+    .panel {
+      background: var(--surface-1);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .panel-title { font-size: 14.5px; font-weight: 600; margin: 0; }
+    .panel-meta { font-size: 12px; color: var(--text-3); }
+
+    /* Chart */
+    .chart-wrap { position: relative; width: 100%; height: 220px; }
+    .chart-svg { width: 100%; height: 100%; display: block; }
+    .chart-legend { display: flex; gap: 16px; font-size: 12px; color: var(--text-2); }
+    .legend-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+    .chart-tip {
+      position: absolute;
+      pointer-events: none;
+      background: var(--surface-3);
+      color: var(--text);
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+      display: none;
+      white-space: nowrap;
+      z-index: 5;
+    }
+
+    /* Breakdown 3-col */
+    .split-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+    .bar-list { display: flex; flex-direction: column; gap: 10px; }
+    .bar-row-top {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12.5px;
+      margin-bottom: 4px;
+    }
+    .bar-track {
+      height: 7px;
+      background: var(--surface-2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      background: var(--accent);
+      border-radius: 999px;
+    }
+    .bar-fill.green { background: var(--green); }
+    .bar-fill.amber { background: var(--amber); }
+
+    /* Tables */
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th {
+      text-align: left;
+      font-weight: 500;
+      font-size: 11.5px;
+      color: var(--text-3);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 8px 10px;
+      border-bottom: 1px solid #1b1c1f;
+    }
+    td {
+      padding: 10px;
+      border-bottom: 1px solid #141518;
+      color: var(--text);
+    }
+    tr:last-child td { border-bottom: none; }
+    .tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      background: var(--surface-2);
+      color: var(--text-2);
+    }
+    .tag.stable { color: var(--green); background: rgba(52, 211, 153, 0.12); }
+    .tag.nightly { color: var(--amber); background: rgba(251, 191, 36, 0.12); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+    .muted { color: var(--text-2); }
+    .empty { color: var(--text-3); font-size: 13px; padding: 14px 0; }
+    .footer-note {
+      margin-top: 22px;
+      color: var(--text-3);
+      font-size: 12px;
+      text-align: center;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="gate" class="gate-wrap hidden">
+    <form id="login-form" class="gate-card">
+      <div class="brand-row">
+        <div class="brand-dot">★</div>
+        <div>
+          <div style="font-weight: 600;">Star Code</div>
+          <div style="font-size: 12px; color: var(--text-3);">Private Owner Console</div>
+        </div>
+      </div>
+      <h1 class="gate-title">Sign in to Owner Analytics</h1>
+      <p class="gate-sub">Enter your private <code>OWNER_ADMIN_KEY</code> to view downloads, active installs, and release adoption.</p>
+      <label class="field-label" for="admin-key-input">Owner Admin Key</label>
+      <input id="admin-key-input" class="input" type="password" autocomplete="current-password" placeholder="Paste OWNER_ADMIN_KEY..." required />
+      <button class="btn btn-primary btn-full" type="submit">Unlock Dashboard</button>
+      <div id="login-err" class="err-msg"></div>
+    </form>
+  </div>
+
+  <div id="app" class="shell hidden">
+    <div class="topbar">
+      <div class="topbar-left">
+        <div class="brand-dot">★</div>
+        <div>
+          <h1>Star Code — Owner Analytics</h1>
+          <div style="display:flex; gap:8px; align-items:center; margin-top:2px;">
+            <span class="pill"><span class="live-dot"></span>Private</span>
+            <span id="repo-pill" class="pill mono">hidesname/starcode</span>
+            <span id="updated-pill" class="pill muted">—</span>
+          </div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-refresh" class="btn">Refresh</button>
+        <a class="btn" href="/api/owner/export?format=json">Export JSON</a>
+        <a class="btn" href="/api/owner/export?format=csv">Export CSV</a>
+        <button id="btn-logout" class="btn">Sign Out</button>
+      </div>
+    </div>
+
+    <div id="kpis" class="kpi-grid"></div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">30-Day Active &amp; New Installs</h2>
+          <div class="panel-meta">Daily unique anonymous installs (UTC)</div>
+        </div>
+        <div class="chart-legend">
+          <span><span class="legend-dot" style="background:var(--accent)"></span>Daily Active</span>
+          <span><span class="legend-dot" style="background:var(--green)"></span>New Installs</span>
+        </div>
+      </div>
+      <div id="chart-wrap" class="chart-wrap">
+        <div id="chart-tip" class="chart-tip"></div>
+      </div>
+    </div>
+
+    <div class="split-grid">
+      <div class="panel" style="margin-bottom:0">
+        <div class="panel-head"><h2 class="panel-title">Version Adoption</h2><span class="panel-meta">All-time installs</span></div>
+        <div id="versions-bars" class="bar-list"></div>
+      </div>
+      <div class="panel" style="margin-bottom:0">
+        <div class="panel-head"><h2 class="panel-title">OS &amp; Architecture</h2><span class="panel-meta">Platform split</span></div>
+        <div id="os-bars" class="bar-list"></div>
+      </div>
+      <div class="panel" style="margin-bottom:0">
+        <div class="panel-head"><h2 class="panel-title">Update Channels</h2><span class="panel-meta">Stable vs Latest (main)</span></div>
+        <div id="channel-bars" class="bar-list"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title">GitHub Releases &amp; Downloads</h2>
+        <span id="gh-meta" class="panel-meta">Live from GitHub API</span>
+      </div>
+      <div id="releases-table" class="table-wrap"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title">Recent Anonymous Heartbeats</h2>
+        <span class="panel-meta">Last 25 seen installs (masked random UUIDs — zero PII)</span>
+      </div>
+      <div id="recent-table" class="table-wrap"></div>
+    </div>
+
+    <div class="footer-note">
+      Minimal Privacy Telemetry · No IP addresses, hostnames, emails, file paths, or prompts are collected or stored.
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const fmtNum = (n) => Number(n || 0).toLocaleString();
+    const fmtBytes = (b) => {
+      if (!b) return "—";
+      if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+      if (b >= 1024) return `${(b / 1024).toFixed(0)} KB`;
+      return `${b} B`;
+    };
+    const relTime = (iso) => {
+      if (!iso) return "—";
+      const diff = Math.max(0, Date.now() - Date.parse(iso));
+      const m = Math.floor(diff / 60000);
+      if (m < 1) return "just now";
+      if (m < 60) return `${m}m ago`;
+      const h = Math.floor(m / 60);
+      if (h < 24) return `${h}h ago`;
+      return `${Math.floor(h / 24)}d ago`;
+    };
+
+    async function init() {
+      const res = await fetch("/api/owner/session");
+      const session = await res.json();
+      if (!session.configured) {
+        $("gate").classList.remove("hidden");
+        $("login-err").textContent = "Server is missing OWNER_ADMIN_KEY environment variable.";
+        return;
+      }
+      if (session.authenticated) {
+        await loadDashboard(false);
+      } else {
+        $("gate").classList.remove("hidden");
+        $("admin-key-input").focus();
+      }
+    }
+
+    $("login-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("login-err").textContent = "";
+      const adminKey = $("admin-key-input").value.trim();
+      const res = await fetch("/api/owner/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ adminKey }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        $("login-err").textContent = data.error || "Sign-in failed.";
+        return;
+      }
+      $("admin-key-input").value = "";
+      $("gate").classList.add("hidden");
+      await loadDashboard(false);
+    });
+
+    $("btn-refresh").addEventListener("click", () => loadDashboard(true));
+    $("btn-logout").addEventListener("click", async () => {
+      await fetch("/api/owner/logout", { method: "POST" });
+      $("app").classList.add("hidden");
+      $("gate").classList.remove("hidden");
+    });
+
+    async function loadDashboard(forceRefresh) {
+      $("btn-refresh").textContent = "Refreshing…";
+      const res = await fetch(`/api/owner/overview${forceRefresh ? "?refresh=1" : ""}`);
+      $("btn-refresh").textContent = "Refresh";
+      if (res.status === 401) {
+        $("app").classList.add("hidden");
+        $("gate").classList.remove("hidden");
+        return;
+      }
+      const data = await res.json();
+      $("app").classList.remove("hidden");
+      renderDashboard(data);
+    }
+
+    function renderBars(el, items, labelKey, colorClass = "") {
+      if (!items || items.length === 0) {
+        el.innerHTML = `<div class="empty">No telemetry pings yet.</div>`;
+        return;
+      }
+      el.innerHTML = items
+        .slice(0, 8)
+        .map(
+          (item) => `
+          <div>
+            <div class="bar-row-top">
+              <span class="mono">${esc(item[labelKey])}</span>
+              <span class="tabular muted">${fmtNum(item.count)} (${item.percent}%)</span>
+            </div>
+            <div class="bar-track">
+              <div class="bar-fill ${colorClass}" style="width:${Math.max(3, item.percent)}%"></div>
+            </div>
+          </div>`
+        )
+        .join("");
+    }
+
+    function renderChart(daily) {
+      const wrap = $("chart-wrap");
+      const tip = $("chart-tip");
+      const old = wrap.querySelector("svg");
+      if (old) old.remove();
+
+      const w = 1120;
+      const h = 210;
+      const padL = 36, padR = 14, padT = 16, padB = 28;
+      const plotW = w - padL - padR;
+      const plotH = h - padT - padB;
+      const maxVal = Math.max(1, ...daily.map((d) => Math.max(d.active, d.newInstalls)));
+      const step = daily.length > 1 ? plotW / (daily.length - 1) : plotW;
+      const xOf = (i) => padL + i * step;
+      const yOf = (v) => padT + plotH - (v / maxVal) * plotH;
+
+      const pts = daily.map((d, i) => `${xOf(i).toFixed(1)},${yOf(d.active).toFixed(1)}`).join(" ");
+      const area = `${padL},${padT + plotH} ${pts} ${xOf(daily.length - 1).toFixed(1)},${padT + plotH}`;
+
+      const barW = Math.max(4, Math.min(14, step * 0.42));
+      const bars = daily
+        .map((d, i) => {
+          const bh = (d.newInstalls / maxVal) * plotH;
+          return `<rect x="${(xOf(i) - barW / 2).toFixed(1)}" y="${(padT + plotH - bh).toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" fill="rgba(52,211,153,0.45)" />`;
+        })
+        .join("");
+
+      const grid = [0, 0.5, 1]
+        .map((f) => {
+          const y = padT + plotH * (1 - f);
+          const v = Math.round(maxVal * f);
+          return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="#1b1c20" stroke-dasharray="3 4" />
+                  <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" fill="#6b7280" font-size="11" text-anchor="end">${v}</text>`;
+        })
+        .join("");
+
+      const xLabels = daily
+        .map((d, i) =>
+          i % 5 === 0 || i === daily.length - 1
+            ? `<text x="${xOf(i).toFixed(1)}" y="${h - 6}" fill="#6b7280" font-size="11" text-anchor="middle">${d.date.slice(5)}</text>`
+            : ""
+        )
+        .join("");
+
+      const dots = daily
+        .map(
+          (d, i) =>
+            `<circle class="pt" data-i="${i}" cx="${xOf(i).toFixed(1)}" cy="${yOf(d.active).toFixed(1)}" r="4.5" fill="#529bff" opacity="0.9" style="cursor:pointer" />`
+        )
+        .join("");
+
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      svg.setAttribute("class", "chart-svg");
+      svg.innerHTML = `
+        <defs>
+          <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#529bff" stop-opacity="0.30"/>
+            <stop offset="100%" stop-color="#529bff" stop-opacity="0.01"/>
+          </linearGradient>
+        </defs>
+        ${grid}
+        ${bars}
+        <polygon points="${area}" fill="url(#areaGrad)" />
+        <polyline points="${pts}" fill="none" stroke="#529bff" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" />
+        ${dots}
+        ${xLabels}
+      `;
+      wrap.appendChild(svg);
+
+      svg.querySelectorAll(".pt").forEach((c) => {
+        c.addEventListener("mouseenter", (ev) => {
+          const d = daily[Number(c.dataset.i)];
+          tip.innerHTML = `<strong>${d.date}</strong><br/>Active: ${fmtNum(d.active)} · New: ${fmtNum(d.newInstalls)}`;
+          tip.style.display = "block";
+          const rect = wrap.getBoundingClientRect();
+          tip.style.left = `${Math.min(rect.width - 170, Math.max(8, ev.clientX - rect.left + 10))}px`;
+          tip.style.top = `${Math.max(6, ev.clientY - rect.top - 48)}px`;
+        });
+        c.addEventListener("mouseleave", () => {
+          tip.style.display = "none";
+        });
+      });
+    }
+
+    function renderDashboard(data) {
+      const k = data.kpis || {};
+      const gh = data.github || {};
+      $("repo-pill").textContent = gh.repo || "hidesname/starcode";
+      $("updated-pill").textContent = `Updated ${relTime(data.generatedAt)}`;
+
+      const kpiCards = [
+        { label: "GitHub Downloads", value: fmtNum(k.totalDownloads), sub: `${(gh.releases || []).length} published releases` },
+        { label: "Unique Installs", value: fmtNum(k.totalInstalls), sub: `+${fmtNum(k.newToday)} today · +${fmtNum(k.new7d)} last 7d` },
+        { label: "Active Sessions (6h)", value: fmtNum(k.activeNow), sub: `${fmtNum(k.active15m)} seen in last 15m` },
+        { label: "Daily Active (DAU)", value: fmtNum(k.dau), sub: "Unique installs in last 24h" },
+        { label: "WAU / MAU", value: `${fmtNum(k.wau)} / ${fmtNum(k.mau)}`, sub: "7-day / 30-day active users" },
+        { label: "GitHub Repo", value: `★ ${fmtNum(k.stars)}`, sub: `${fmtNum(k.forks)} forks · ${fmtNum(k.openIssues)} issues` },
+      ];
+      $("kpis").innerHTML = kpiCards
+        .map(
+          (c) => `
+          <div class="kpi">
+            <div class="kpi-label">${esc(c.label)}</div>
+            <div class="kpi-value tabular">${esc(c.value)}</div>
+            <div class="kpi-sub">${esc(c.sub)}</div>
+          </div>`
+        )
+        .join("");
+
+      renderChart(data.daily30d || []);
+      renderBars($("versions-bars"), data.versions, "version");
+      renderBars($("os-bars"), data.os, "label", "green");
+      renderBars($("channel-bars"), data.channels, "channel", "amber");
+
+      const rels = gh.releases || [];
+      $("gh-meta").textContent = gh.error ? `GitHub warning: ${gh.error}` : `${fmtNum(gh.totalDownloads)} total asset downloads`;
+      if (rels.length === 0) {
+        $("releases-table").innerHTML = `<div class="empty">No GitHub Releases published yet. Push a <code>v*</code> tag or push to <code>main</code> once the release workflow is active.</div>`;
+      } else {
+        $("releases-table").innerHTML = `
+          <table>
+            <thead><tr><th>Release</th><th>Channel</th><th>Published</th><th>Downloads</th><th>Assets</th></tr></thead>
+            <tbody>
+              ${rels
+                .map(
+                  (r) => `
+                  <tr>
+                    <td><a class="mono" href="${esc(r.url || "#")}" target="_blank" rel="noreferrer">${esc(r.tag)}</a></td>
+                    <td><span class="tag ${r.prerelease ? "nightly" : "stable"}">${r.prerelease ? "Nightly" : "Stable"}</span></td>
+                    <td class="muted">${r.publishedAt ? esc(r.publishedAt.slice(0, 10)) : "—"}</td>
+                    <td class="tabular" style="font-weight:600">${fmtNum(r.downloads)}</td>
+                    <td class="muted">${(r.assets || []).map((a) => `${esc(a.name)} (${fmtNum(a.downloads)}, ${fmtBytes(a.size)})`).join(" · ") || "—"}</td>
+                  </tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>`;
+      }
+
+      const recent = data.recentInstalls || [];
+      if (recent.length === 0) {
+        $("recent-table").innerHTML = `<div class="empty">Waiting for the first anonymous Star Code heartbeat.</div>`;
+      } else {
+        $("recent-table").innerHTML = `
+          <table>
+            <thead><tr><th>Install ID</th><th>Version</th><th>Platform</th><th>Channel</th><th>Pings</th><th>First Seen</th><th>Last Seen</th></tr></thead>
+            <tbody>
+              ${recent
+                .map(
+                  (r) => `
+                  <tr>
+                    <td class="mono">${esc(r.installId)}</td>
+                    <td class="mono">${esc(r.version)}</td>
+                    <td class="muted">${esc(r.os)} / ${esc(r.arch)}</td>
+                    <td><span class="tag ${r.channel === "nightly" ? "nightly" : "stable"}">${esc(r.channel)}</span></td>
+                    <td class="tabular">${fmtNum(r.pings)}</td>
+                    <td class="muted">${relTime(r.firstSeen)}</td>
+                    <td class="muted">${relTime(r.lastSeen)}</td>
+                  </tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>`;
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

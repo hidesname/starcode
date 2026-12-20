@@ -4,6 +4,8 @@ mod mcp_ssh;
 mod orchestrator;
 mod routes;
 pub mod state;
+pub mod telemetry_client;
+pub mod updater;
 mod ws;
 
 use axum::{
@@ -193,6 +195,37 @@ pub async fn start_server(opts: ServerOptions) -> anyhow::Result<RunningServer> 
         .map(Path::to_path_buf)
         .unwrap_or_else(resolve_data_dir);
     let state = AppState::with_data_dir(store, web_dir.clone(), data_dir);
+
+    // Clean up any leftover `Star Code.exe.old` from a previous in-app self-update.
+    updater::cleanup_old_binary(&state.app_root);
+
+    // Non-blocking minimal anonymous telemetry heartbeat (strictly opt-out & respects DO_NOT_TRACK).
+    telemetry_client::spawn_telemetry_loop(state.clone());
+
+    // Non-blocking startup check for newer GitHub Releases (respects `auto_check_updates`).
+    let upd_state = state.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let Ok(settings) = upd_state.store.get_settings() else {
+            return;
+        };
+        if !settings.auto_check_updates {
+            return;
+        }
+        if let Ok(info) = updater::check_for_updates(
+            upd_state.runner.http_client(),
+            &upd_state.app_root,
+            &settings.update_channel,
+        )
+        .await
+        {
+            let has_update = info.update_available;
+            upd_state.set_latest_update(info.clone());
+            if has_update {
+                upd_state.broadcast(ServerEvent::UpdateAvailable { update: info });
+            }
+        }
+    });
 
     // Periodic host telemetry probe & broadcast (non-blocking startup).
     let telem_state = state.clone();
@@ -1099,6 +1132,100 @@ mod tests {
         assert_eq!(handed["summary"]["title"], "Finish phase 2");
         assert_eq!(handed["messages"][0]["isCompaction"], true);
 
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[tokio::test]
+    async fn telemetry_preview_and_owner_portal_config_proxy() {
+        let tmp = std::env::temp_dir().join(format!("star-owner-test-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // Spin up a mock self-hosted Owner Telemetry server to verify bearer auth & proxy.
+        let expected_key = "owner-secret-key-test-123";
+        let mock_key = expected_key.to_string();
+        let mock_vps = Router::new().route(
+            "/api/owner/overview",
+            get(move |headers: axum::http::HeaderMap| {
+                let expected = format!("Bearer {mock_key}");
+                async move {
+                    let auth = headers
+                        .get(header::AUTHORIZATION)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    if auth != expected {
+                        return (StatusCode::UNAUTHORIZED, axum::Json(json!({ "error": "unauthorized" })));
+                    }
+                    (
+                        StatusCode::OK,
+                        axum::Json(json!({
+                            "kpis": {
+                                "totalInstalls": 42,
+                                "activeNow": 5,
+                                "dau": 14,
+                                "wau": 29,
+                                "mau": 40
+                            },
+                            "daily30d": [],
+                            "versions": [{ "version": "0.2.0", "count": 42 }],
+                            "os": [{ "os": "windows", "count": 42 }],
+                            "channels": [{ "channel": "stable", "count": 40 }],
+                            "recentInstalls": []
+                        })),
+                    )
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_addr = listener.local_addr().unwrap();
+        let mock_handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_vps).await;
+        });
+
+        let store = Arc::new(StarStore::in_memory().unwrap());
+        let state = AppState::with_data_dir(store.clone(), resolve_web_dir(), tmp.clone());
+        let app = build_app(state);
+
+        // 1) Minimal telemetry preview exposes exact non-PII payload.
+        let (st, preview) = send_json(&app, "GET", "/api/telemetry/preview", None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(preview["payload"]["os"], std::env::consts::OS);
+        assert!(preview["installId"].as_str().unwrap().len() >= 16);
+
+        // 2) Owner config starts locked with no admin key.
+        let (st, cfg0) = send_json(&app, "GET", "/api/owner/config", None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(cfg0["unlocked"], false);
+        assert_eq!(cfg0["hasAdminKey"], false);
+
+        // 3) Save Owner VPS URL + admin key; verify admin key is NEVER returned in JSON.
+        let vps_url = format!("http://{mock_addr}");
+        let (st, saved) = send_json(
+            &app,
+            "POST",
+            "/api/owner/config",
+            Some(json!({ "serverUrl": vps_url, "adminKey": expected_key })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(saved["unlocked"], true);
+        assert_eq!(saved["hasAdminKey"], true);
+        assert!(!serde_json::to_string(&saved).unwrap().contains(expected_key));
+
+        // 4) Fetch /api/owner/stats?skipGithub=1 -> proxies Bearer key to mock VPS cleanly.
+        let (st, stats) = send_json(&app, "GET", "/api/owner/stats?skipGithub=1", None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(stats["connected"], true);
+        assert_eq!(stats["telemetry"]["kpis"]["totalInstalls"], 42);
+        assert_eq!(stats["telemetry"]["kpis"]["activeNow"], 5);
+        assert!(!serde_json::to_string(&stats).unwrap().contains(expected_key));
+
+        // 5) Clear Owner config wipes vault secret cleanly.
+        let (st, cleared) = send_json(&app, "DELETE", "/api/owner/config", None).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(cleared["unlocked"], false);
+        assert_eq!(cleared["hasAdminKey"], false);
+
+        mock_handle.abort();
         let _ = std::fs::remove_dir_all(tmp);
     }
 }

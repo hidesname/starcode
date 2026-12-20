@@ -10,5 +10,7 @@ target/
 *.log
 .env
 .env.*
+!.env.example
+services/owner-telemetry/data/
 .DS_Store
 Thumbs.db

@@ -14,10 +14,10 @@ use star_protocol::{
     AddProjectScriptRequest, AppSettings, ApprovalRequest, ApprovalState, AuthMethodKind,
     BillingSource, ChatMessage, Checkpoint, ConnectorItem, CreateIdeaRequest, CreateProjectRequest,
     CreateScheduledTaskRequest, CreateThreadRequest, IdeaItem, MessageAttachment, MessageRole,
-    ModelDescriptor, ModelSelection, ModelUsageStat, PermissionMode, Project, ProjectScript,
-    ProviderAccountSecret, ProviderAccountView, ProviderAuthState, ProviderCapabilities,
-    ProviderConfig, ProviderKind, ScheduledTask, SshAuthKind, SshHostConfig, SshHostView,
-    ThreadDetail, ThreadStatus, ThreadSummary, ToolStep, TurnMode, UpdateIdeaRequest,
+    ModelDescriptor, ModelSelection, ModelUsageStat, OwnerConfigView, PermissionMode, Project,
+    ProjectScript, ProviderAccountSecret, ProviderAccountView, ProviderAuthState,
+    ProviderCapabilities, ProviderConfig, ProviderKind, ScheduledTask, SshAuthKind, SshHostConfig,
+    SshHostView, ThreadDetail, ThreadStatus, ThreadSummary, ToolStep, TurnMode, UpdateIdeaRequest,
     UpdateProjectRequest, UpdateScheduledTaskRequest, UpsertConnectorRequest,
     UpsertProviderRequest, UpsertSshHostRequest,
 };
@@ -242,6 +242,9 @@ CREATE INDEX IF NOT EXISTS idx_provider_accounts_provider ON provider_accounts(p
 
 const SCHEMA_VERSION: i64 = 4;
 const SETTINGS_KEY: &str = "app_settings";
+const OWNER_URL_KEY: &str = "owner_server_url";
+const OWNER_SECRET_REF_KEY: &str = "owner_admin_key_ref";
+const OWNER_VAULT_KEY: &str = "owner:admin_key";
 
 /// Thread-safe SQLite-backed store for all Star Code state.
 pub struct StarStore {
@@ -1563,6 +1566,78 @@ impl StarStore {
             params![SETTINGS_KEY, to_json(settings)?],
         )?;
         self.get_settings()
+    }
+
+    // ------------------------------------------------------------------ owner portal config (vault-backed)
+
+    pub fn get_owner_credentials(&self) -> Result<(Option<String>, Option<String>)> {
+        let (url, marker) = {
+            let conn = self.conn();
+            let url: Option<String> = conn
+                .query_row("SELECT value FROM settings WHERE key = ?1", params![OWNER_URL_KEY], |r| r.get(0))
+                .optional()?
+                .filter(|s: &String| !s.trim().is_empty());
+            let marker: Option<String> = conn
+                .query_row("SELECT value FROM settings WHERE key = ?1", params![OWNER_SECRET_REF_KEY], |r| r.get(0))
+                .optional()?
+                .filter(|s: &String| !s.trim().is_empty());
+            (url, marker)
+        };
+        let key = match marker.as_deref() {
+            Some(m) => self.vault.load(OWNER_VAULT_KEY, Some(m)).ok().flatten().filter(|s| !s.trim().is_empty()),
+            None => None,
+        };
+        Ok((url, key))
+    }
+
+    pub fn get_owner_config_view(&self, repo: &str) -> Result<OwnerConfigView> {
+        let (url, key) = self.get_owner_credentials()?;
+        let has_key = key.is_some();
+        Ok(OwnerConfigView {
+            unlocked: has_key || url.is_some(),
+            server_url: url,
+            has_admin_key: has_key,
+            repo: repo.to_string(),
+        })
+    }
+
+    pub fn save_owner_config(
+        &self,
+        server_url: &str,
+        admin_key: Option<&str>,
+        repo: &str,
+    ) -> Result<OwnerConfigView> {
+        let clean_url = server_url.trim().trim_end_matches('/').to_string();
+        let conn = self.conn();
+        if clean_url.is_empty() {
+            conn.execute("DELETE FROM settings WHERE key = ?1", params![OWNER_URL_KEY])?;
+        } else {
+            conn.execute(
+                "INSERT INTO settings(key, value) VALUES(?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![OWNER_URL_KEY, clean_url],
+            )?;
+        }
+        if let Some(raw_key) = admin_key.map(str::trim).filter(|s| !s.is_empty()) {
+            let marker = self.vault.store(OWNER_VAULT_KEY, raw_key)?;
+            conn.execute(
+                "INSERT INTO settings(key, value) VALUES(?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![OWNER_SECRET_REF_KEY, marker],
+            )?;
+        }
+        drop(conn);
+        self.get_owner_config_view(repo)
+    }
+
+    pub fn clear_owner_config(&self) -> Result<()> {
+        let _ = self.vault.delete(OWNER_VAULT_KEY);
+        let conn = self.conn();
+        conn.execute(
+            "DELETE FROM settings WHERE key IN (?1, ?2)",
+            params![OWNER_URL_KEY, OWNER_SECRET_REF_KEY],
+        )?;
+        Ok(())
     }
 
     // ------------------------------------------------------------------ usage analytics

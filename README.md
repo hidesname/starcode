@@ -76,6 +76,7 @@ Every subsystem in Star Code was designed after studying what works in practice 
 - **Live External MCP Client Pool:** Connects `stdio` and Streamable HTTP/SSE MCP servers from the **Connectors** Hub, displays live connection status & discovered tools, and automatically defers tools (`mcp_search_tools` / `mcp_call_tool`) when >24 tools are registered.
 - **Workspace Hubs:** Dedicated views for **Pull Requests**, **Scheduled Tasks**, **Ideas**, **Skills (`SKILL.md`)**, **Connectors (MCP)**, and **SSH Servers** (with `~/.ssh/config` discovery, TOFU host fingerprints, smart package installation, and interactive SSH terminals).
 - **Categorized Settings:** 12 organized sections covering 40+ persisted preferences, deep `/` search, custom backgrounds, glass sidebar, and OS Credential Manager account management.
+- **Built-In GitHub Auto-Updater & Minimal Privacy Telemetry:** 1-click SHA-256 verified updates directly from GitHub Releases (`Stable` version tags or `Latest (main)` builds), plus strictly minimal, anonymous, opt-out install telemetry (`DO_NOT_TRACK` honored, with an in-app JSON payload inspector).
 
 ---
 
@@ -103,7 +104,11 @@ star-code/
 │       ├── core/              # actions.js, api.js, store.js, util.js, markdown.js
 │       ├── lib/               # backgrounds.js, modelLogos.js, projectIcon.js, providerCatalog.js
 │       └── components/        # sidebar, topbar, chat, composer, drawers, terminal, hubView, infoCard
-│           └── modals/        # modal, settingsModal, authFlowModal, usageModal, addProject, confirmModal
+│           └── modals/        # modal, settingsModal, authFlowModal, usageModal, ownerModal, addProject, confirmModal
+├── services/
+│   └── owner-telemetry/       # Optional self-hosted Node.js collector & private analytics dashboard
+├── .github/workflows/
+│   └── release.yml            # Automated Windows x64 builds (Stable v* tags + rolling main nightly)
 ├── docs/
 │   ├── API.md                 # Complete HTTP REST, WebSocket & /mcp/ssh contract
 │   └── ARCHITECTURE.md        # System design, security boundaries & runtime data flows

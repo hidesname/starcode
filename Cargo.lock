@@ -3817,6 +3817,7 @@ name = "star-protocol"
 version = "0.2.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3854,6 +3855,8 @@ dependencies = [
  "axum",
  "chrono",
  "futures-util",
+ "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "star-protocol",

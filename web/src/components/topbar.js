@@ -20,6 +20,7 @@ export function mountTopbar(root) {
     <button type="button" class="icon-btn menu-toggle" data-act="menu" aria-label="Open sidebar">${icon('menu-2')}</button>
     <div class="crumb" data-crumb></div>
     <div class="topbar-actions">
+      <button type="button" class="topbar-update-pill hidden" data-update-pill title="A newer Star Code version is available"></button>
       <button type="button" class="icon-btn" data-act="terminalDrawer" title="Terminal" aria-label="Toggle terminal">${icon('terminal-2')}</button>
       <button type="button" class="icon-btn" data-act="diffDrawer" title="Changes" aria-label="Toggle changes">${icon('file-diff')}</button>
       <button type="button" class="icon-btn" data-act="infoCard" title="Workspace info" aria-label="Toggle workspace info">${icon('layout-sidebar-right')}</button>
@@ -34,6 +35,7 @@ export function mountTopbar(root) {
 
   const crumb = root.querySelector('[data-crumb]')
   const maxBtn = root.querySelector('[data-win="max"]')
+  const updatePill = root.querySelector('[data-update-pill]')
 
   if (isDesktop) {
     window.__starSyncMaximized = (maximized) => {
@@ -62,6 +64,10 @@ export function mountTopbar(root) {
       if (cmd === 'min') window.__starDesktop.minimize()
       else if (cmd === 'max') window.__starDesktop.toggleMaximize()
       else if (cmd === 'close') window.__starDesktop.close()
+      return
+    }
+    if (e.target.closest('[data-update-pill]')) {
+      setUI({ settings: true, settingsTab: 'maintenance' })
       return
     }
     const b = e.target.closest('[data-act]')
@@ -134,12 +140,26 @@ export function mountTopbar(root) {
     }
   }
 
+  function renderUpdatePill() {
+    if (!updatePill) return
+    const u = state.availableUpdate
+    if (u && u.updateAvailable) {
+      const label = u.latestVersion ? `Update ${u.latestVersion}` : 'Update available'
+      updatePill.innerHTML = `${icon('download', 'ti-xs')}<span>${esc(label)}</span>`
+      updatePill.classList.remove('hidden')
+    } else {
+      updatePill.classList.add('hidden')
+    }
+  }
+
   on('route', render)
   on('active', render)
   on('active:summary', render)
   on('threads', render)
   on('projects', render)
   on('ui', renderToggles)
+  on('update', renderUpdatePill)
   render()
   renderToggles()
+  renderUpdatePill()
 }

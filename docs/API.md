@@ -14,7 +14,7 @@ Unit enum variants use `kebab-case` (`ProviderKind`, `PermissionMode`, `ThreadSt
   - `thread_updated`, `thread_deleted`, `thread_rewound`
   - `message_added`, `text_delta`, `text_replaced`, `reasoning_delta`, `tool_step_updated`
   - `approval_updated`, `checkpoint_added`, `todos_updated`, `queue_updated`
-  - `run_finished`, `run_error`, `terminal_output`, `reload_ui`
+  - `run_finished`, `run_error`, `terminal_output`, `update_available`, `reload_ui`
 - Accepts `ClientCommand` messages:
   - `{ "type": "ping" }`
   - `{ "type": "subscribe_thread", "thread_id": "..." }`
@@ -28,9 +28,14 @@ Unit enum variants use `kebab-case` (`ProviderKind`, `PermissionMode`, `ThreadSt
 
 ## HTTP REST Endpoints
 
-### Bootstrap, Telemetry & Usage
+### Bootstrap, Telemetry, Updates & Usage
 - `GET /api/bootstrap` → `BootstrapSnapshot`
 - `GET /api/telemetry` → `HostTelemetry`
+- `GET /api/telemetry/preview` → `TelemetryPreview` (exact anonymous JSON payload & field descriptions)
+- `GET /api/updates/check?channel=stable|nightly` → `UpdateCheckResult` (checks GitHub Releases / rolling `nightly`)
+- `POST /api/updates/install` body `{ channel? }` → `InstallUpdateResult` (downloads, SHA-256 verifies, swaps `Star Code.exe` + `web/`, and relaunches)
+- `GET /api/owner/config`, `POST /api/owner/config`, `DELETE /api/owner/config` → `OwnerConfigView` (vault-backed private Owner Portal configuration)
+- `GET /api/owner/stats` → merged GitHub release downloads + authenticated self-hosted telemetry overview
 - `GET /api/usage?range=24h|7d|30d|all` → `UsageSummary` (per-model tokens, cost, tok/s & live CLI quota snapshots)
 
 ### Projects & Workspace Files

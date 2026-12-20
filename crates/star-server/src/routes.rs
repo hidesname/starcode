@@ -20,13 +20,15 @@ use star_protocol::{
     AuthFlowSessionView, BootstrapSnapshot, CancelProviderAuthRequest, ChatMessage,
     CompleteProviderAuthRequest, ConnectorItem, CreateIdeaRequest, CreateProjectRequest,
     CreateScheduledTaskRequest, CreateSkillRequest, CreateThreadRequest, ForkThreadRequest,
-    GitWorkspaceDiff, HostTelemetry, IdeaItem, MessageRole, ModelSelection, OpenExplorerRequest,
-    PickFolderRequest, Project, ProjectPullRequests, ProviderAccountView, ProviderAuthActionResult,
-    ProviderAuthState, ProviderKind, ProviderView, RewindMode, RewindThreadRequest,
-    RunTerminalRequest, ScheduledTask, SendMessageRequest, ServerEvent, SetWorkspaceTrustRequest,
-    SkillItem, SshConfigCandidate, SshExecRequest, SshExecResult, SshHostView, SshInstallRequest,
-    SshTestResult, StartProviderAuthRequest, ThreadDetail, ThreadSummary, TurnMode,
-    UpdateIdeaRequest, UpdateProjectRequest, UpdateScheduledTaskRequest, UpsertConnectorRequest,
+    GitWorkspaceDiff, HostTelemetry, IdeaItem, InstallUpdateRequest, InstallUpdateResult,
+    MessageRole, ModelSelection, OpenExplorerRequest, OwnerConfigView, PickFolderRequest, Project,
+    ProjectPullRequests, ProviderAccountView, ProviderAuthActionResult, ProviderAuthState,
+    ProviderKind, ProviderView, RewindMode, RewindThreadRequest, RunTerminalRequest,
+    SaveOwnerConfigRequest, ScheduledTask, SendMessageRequest, ServerEvent,
+    SetWorkspaceTrustRequest, SkillItem, SshConfigCandidate, SshExecRequest, SshExecResult,
+    SshHostView, SshInstallRequest, SshTestResult, StartProviderAuthRequest, TelemetryPreview,
+    ThreadDetail, ThreadSummary, TurnMode, UpdateCheckResult, UpdateIdeaRequest,
+    UpdateProjectRequest, UpdateScheduledTaskRequest, UpsertConnectorRequest,
     UpsertProviderRequest, UpsertSshHostRequest, UsageSummary, WorkspaceFileEntry,
     WorkspaceTrustStatus,
 };
@@ -40,6 +42,16 @@ pub fn api_router() -> Router<AppState> {
     Router::new()
         .route("/bootstrap", get(get_bootstrap))
         .route("/telemetry", get(get_telemetry))
+        .route("/telemetry/preview", get(get_telemetry_preview))
+        .route("/updates/check", get(check_updates))
+        .route("/updates/install", post(install_update))
+        .route(
+            "/owner/config",
+            get(get_owner_config)
+                .post(save_owner_config)
+                .delete(clear_owner_config),
+        )
+        .route("/owner/stats", get(get_owner_stats))
         .route("/usage", get(get_usage))
         .route("/projects", get(list_projects).post(create_project))
         .route(
@@ -1095,6 +1107,17 @@ async fn save_settings(
     if !matches!(settings.terminal_cursor_style.as_str(), "bar" | "block" | "underline") {
         settings.terminal_cursor_style = "bar".into();
     }
+    if !matches!(settings.update_channel.as_str(), "stable" | "nightly") {
+        settings.update_channel = "stable".into();
+    }
+    let ep = settings.telemetry_endpoint.trim().trim_end_matches('/').to_string();
+    if ep.is_empty() || ep.starts_with("https://") || ep.starts_with("http://") {
+        settings.telemetry_endpoint = ep;
+    } else {
+        return Err(ApiError::bad_request(
+            "Telemetry endpoint must be empty or start with http:// or https://",
+        ));
+    }
     let saved = state.store.save_settings(&settings)?;
     state.broadcast(ServerEvent::SettingsUpdated {
         settings: saved.clone(),
@@ -1745,4 +1768,188 @@ async fn install_ssh_host_packages(
         .update_ssh_host_probe(&id, fp.as_deref(), None, None, Some(&now));
     state.broadcast_ssh_hosts();
     Ok(Json(res))
+}
+
+// ───────────────────── Updates, Minimal Privacy Telemetry & Hidden Owner Portal ─────────────────────
+
+#[derive(Debug, Deserialize, Default)]
+struct UpdateCheckQuery {
+    channel: Option<String>,
+}
+
+async fn check_updates(
+    State(state): State<AppState>,
+    Query(query): Query<UpdateCheckQuery>,
+) -> Result<Json<UpdateCheckResult>, ApiError> {
+    let settings = state.store.get_settings()?;
+    let channel = query
+        .channel
+        .as_deref()
+        .filter(|c| matches!(*c, "stable" | "nightly"))
+        .unwrap_or(&settings.update_channel);
+    let info = crate::updater::check_for_updates(
+        state.runner.http_client(),
+        &state.app_root,
+        channel,
+    )
+    .await
+    .map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+    state.set_latest_update(info.clone());
+    if info.update_available {
+        state.broadcast(ServerEvent::UpdateAvailable {
+            update: info.clone(),
+        });
+    }
+    Ok(Json(info))
+}
+
+async fn install_update(
+    State(state): State<AppState>,
+    Json(req): Json<InstallUpdateRequest>,
+) -> Result<Json<InstallUpdateResult>, ApiError> {
+    let settings = state.store.get_settings()?;
+    let channel = req
+        .channel
+        .as_deref()
+        .filter(|c| matches!(*c, "stable" | "nightly"))
+        .unwrap_or(&settings.update_channel);
+    let res = crate::updater::download_and_install_update(
+        state.runner.http_client(),
+        &state.app_root,
+        &state.data_dir,
+        channel,
+    )
+    .await
+    .map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+    Ok(Json(res))
+}
+
+async fn get_telemetry_preview(
+    State(state): State<AppState>,
+) -> Result<Json<TelemetryPreview>, ApiError> {
+    let settings = state.store.get_settings()?;
+    Ok(Json(crate::telemetry_client::preview(
+        &state.data_dir,
+        &settings,
+    )))
+}
+
+async fn get_owner_config(
+    State(state): State<AppState>,
+) -> Result<Json<OwnerConfigView>, ApiError> {
+    Ok(Json(
+        state
+            .store
+            .get_owner_config_view(&crate::updater::github_repo())?,
+    ))
+}
+
+async fn save_owner_config(
+    State(state): State<AppState>,
+    Json(req): Json<SaveOwnerConfigRequest>,
+) -> Result<Json<OwnerConfigView>, ApiError> {
+    let trimmed = req.server_url.trim().trim_end_matches('/').to_string();
+    if !trimmed.is_empty()
+        && !trimmed.starts_with("https://")
+        && !trimmed.starts_with("http://")
+    {
+        return Err(ApiError::bad_request(
+            "Owner telemetry server URL must start with https:// or http://",
+        ));
+    }
+    let view = state.store.save_owner_config(
+        &trimmed,
+        req.admin_key.as_deref(),
+        &crate::updater::github_repo(),
+    )?;
+    Ok(Json(view))
+}
+
+async fn clear_owner_config(
+    State(state): State<AppState>,
+) -> Result<Json<OwnerConfigView>, ApiError> {
+    state.store.clear_owner_config()?;
+    Ok(Json(
+        state
+            .store
+            .get_owner_config_view(&crate::updater::github_repo())?,
+    ))
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct OwnerStatsQuery {
+    #[serde(rename = "skipGithub")]
+    skip_github: Option<String>,
+}
+
+async fn get_owner_stats(
+    State(state): State<AppState>,
+    Query(query): Query<OwnerStatsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let repo = crate::updater::github_repo();
+    let (server_url, admin_key) = state.store.get_owner_credentials()?;
+    let skip_gh = query
+        .skip_github
+        .as_deref()
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+
+    let gh_fut = async {
+        if skip_gh {
+            json!({ "repo": repo, "totalDownloads": 0, "stars": 0, "forks": 0, "openIssues": 0, "releases": [] })
+        } else {
+            crate::updater::fetch_github_owner_metrics(state.runner.http_client()).await
+        }
+    };
+
+    let vps_fut = async {
+        let Some(url) = server_url.as_deref().filter(|s| !s.is_empty()) else {
+            return (false, None::<Value>, None::<String>);
+        };
+        let Some(key) = admin_key.as_deref().filter(|s| !s.is_empty()) else {
+            return (
+                false,
+                None,
+                Some("Admin key not saved yet — enter your OWNER_ADMIN_KEY to load VPS metrics.".into()),
+            );
+        };
+        let endpoint = format!("{}/api/owner/overview", url.trim_end_matches('/'));
+        match state
+            .runner
+            .http_client()
+            .get(&endpoint)
+            .bearer_auth(key)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => match resp.json::<Value>().await {
+                Ok(val) => (true, Some(val), None),
+                Err(e) => (false, None, Some(format!("Invalid JSON from telemetry server: {e}"))),
+            },
+            Ok(resp) => {
+                let code = resp.status().as_u16();
+                let msg = if code == 401 || code == 403 {
+                    "Unauthorized (HTTP 401): check that your Owner Admin Key matches OWNER_ADMIN_KEY on your VPS.".into()
+                } else {
+                    format!("Telemetry server returned HTTP {code}")
+                };
+                (false, None, Some(msg))
+            }
+            Err(e) => (
+                false,
+                None,
+                Some(format!("Could not reach telemetry server: {e}")),
+            ),
+        }
+    };
+
+    let (github, (connected, telemetry, telemetry_error)) = tokio::join!(gh_fut, vps_fut);
+    Ok(Json(json!({
+        "repo": repo,
+        "serverUrl": server_url,
+        "connected": connected,
+        "telemetry": telemetry,
+        "telemetryError": telemetry_error,
+        "github": github,
+    })))
 }

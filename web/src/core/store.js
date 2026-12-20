@@ -23,6 +23,7 @@ export const state = {
   sshHosts: [], // SshHostView[]
   trustedWorkspaces: [], // normalized trusted paths
   settings: null, // AppSettings
+  availableUpdate: null, // UpdateCheckResult | null
 
   // Routing & history stack
   route: { type: 'new', projectId: null }, // {type:'thread', id} | {type:'new', projectId} | {type:'hub', hub}
@@ -97,6 +98,11 @@ export function setConfirmDeleteThread(enabled) {
   const next = !!enabled
   saveJSON('sc.confirmDeleteThread', next)
   setUI({ confirmDeleteThread: next })
+}
+
+export function setAvailableUpdate(update) {
+  state.availableUpdate = update || null
+  emit('update', state.availableUpdate)
 }
 
 // ───────────── Selectors ─────────────
@@ -244,6 +250,7 @@ export function applySnapshot(snap) {
   state.sshHosts = snap.sshHosts || []
   state.trustedWorkspaces = snap.trustedWorkspaces || []
   state.settings = snap.settings || state.settings
+  if (snap.availableUpdate) state.availableUpdate = snap.availableUpdate
   if (state.settings && typeof state.settings.confirmDeleteThread === 'boolean') {
     state.ui.confirmDeleteThread = state.settings.confirmDeleteThread
   }
@@ -256,6 +263,7 @@ export function applySnapshot(snap) {
   emit('sshHosts')
   emit('trust')
   emit('settings')
+  emit('update', state.availableUpdate)
 }
 
 export function setDetail(detail) {
@@ -446,6 +454,12 @@ export function applyServerEvent(ev) {
     case 'trusted_workspaces_updated': {
       state.trustedWorkspaces = ev.paths || []
       emit('trust', state.trustedWorkspaces)
+      break
+    }
+
+    case 'update_available': {
+      state.availableUpdate = ev.update || null
+      emit('update', state.availableUpdate)
       break
     }
 

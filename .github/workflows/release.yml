@@ -1,0 +1,91 @@
+name: Build & Release Star Code
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build-windows:
+    name: Windows x64 Portable Bundle
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build Star Code Desktop (release)
+        shell: pwsh
+        env:
+          STAR_CODE_BUILD_SHA: ${{ github.sha }}
+          STAR_CODE_TELEMETRY_URL: ${{ secrets.STAR_CODE_TELEMETRY_URL }}
+        run: |
+          cargo build --release -p star-desktop
+
+      - name: Package Windows bundle & SHA256SUMS
+        shell: pwsh
+        run: |
+          $stage = "dist/star-code-windows-x64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/star-code.exe" "$stage/Star Code.exe"
+          Copy-Item "web" "$stage/web" -Recurse
+          Copy-Item "LICENSE" "$stage/LICENSE"
+          Copy-Item "README.md" "$stage/README.md"
+
+          $zip = "dist/star-code-windows-x64.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zip -Force
+
+          $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  star-code-windows-x64.zip" | Out-File -FilePath "dist/SHA256SUMS.txt" -Encoding ascii -NoNewline
+          Write-Host "Packaged $zip (sha256: $hash)"
+
+      - name: Publish Stable Release (v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/star-code-windows-x64.zip
+            dist/SHA256SUMS.txt
+
+      - name: Move rolling nightly tag (main push)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f nightly ${{ github.sha }}
+          git push origin refs/tags/nightly --force
+
+      - name: Publish Rolling Nightly Prerelease (main)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: nightly
+          name: "Star Code — Latest (main)"
+          prerelease: true
+          make_latest: false
+          body: |
+            Automated build from the latest commit on `main`.
+
+            Commit: `${{ github.sha }}`
+
+            Install or update directly inside Star Code via **Settings → Maintenance → Update channel → Latest (main)**.
+          files: |
+            dist/star-code-windows-x64.zip
+            dist/SHA256SUMS.txt

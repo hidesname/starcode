@@ -1,0 +1,5 @@
+# Replace `stats.yourdomain.com` with your own domain pointing to your VPS IP.
+# Caddy automatically provisions and renews free Let's Encrypt HTTPS certificates.
+stats.yourdomain.com {
+    reverse_proxy 127.0.0.1:8787
+}

@@ -5,7 +5,7 @@
 // Projects, SSH & remote, Maintenance (Export/Import/Reset), and About.
 
 import {
-  state, on, setUI, setConfirmDeleteThread, providerById, saveJSON,
+  state, on, setUI, setConfirmDeleteThread, setAvailableUpdate, providerById, saveJSON,
   EFFORTS, PERMISSION_MODES, PERMISSION_LABEL, ALL_SIDEBAR_NAV_IDS,
 } from '../../core/store.js'
 import {
@@ -14,6 +14,7 @@ import {
 import { api } from '../../core/api.js'
 import { icon, esc, el, openDropdown, openPopover, closePopover, armed, toast } from '../../core/util.js'
 import { openModal } from './modal.js'
+import { openOwnerPortal } from './ownerModal.js'
 import { openAddProject, openEditProject } from './addProject.js'
 import { HUB_ITEMS, HUB_ICONS } from '../hubView.js'
 import { projectTileHtml, isImageProjectIcon } from '../../lib/projectIcon.js'
@@ -183,6 +184,9 @@ const SETTINGS_INDEX = [
   { tab: 'connections', key: 'enableSshTools', section: 'Agent remote access', title: 'Enable SSH tools for agents', sub: 'Allow AI agents to access saved SSH servers via built-in MCP tools', keywords: 'ssh vps mcp remote servers' },
   { tab: 'connections', key: 'sshDefaultTimeoutSecs', section: 'Agent remote access', title: 'Default SSH timeout', sub: 'Maximum execution time for SSH commands when not specified', keywords: 'ssh timeout seconds command' },
   // Maintenance
+  { tab: 'maintenance', key: 'updateChannel', section: 'App updates', title: 'GitHub updates & release channel', sub: 'Check for updates and switch between Stable releases and Latest (main) builds', keywords: 'update github release nightly main stable version download install' },
+  { tab: 'maintenance', key: 'autoCheckUpdates', section: 'App updates', title: 'Auto-check for updates on launch', sub: 'Check GitHub Releases automatically when Star Code starts', keywords: 'auto update check launch startup' },
+  { tab: 'maintenance', key: 'telemetryEnabled', section: 'Privacy telemetry', title: 'Anonymous usage telemetry', sub: 'Minimal non-PII heartbeat (random UUID, version, OS/arch, channel) with payload inspector', keywords: 'telemetry privacy analytics anonymous opt-out do not track payload' },
   { tab: 'maintenance', key: 'exportSettings', section: 'Backup & portability', title: 'Export / Import settings JSON', sub: 'Back up or transfer your Star Code settings across machines', keywords: 'backup json export import' },
   { tab: 'maintenance', key: 'resetAll', section: 'Workspace state', title: 'Reset UI layout or restore all defaults', sub: 'Reset collapsed sidebar groups, drawer sizes, or restore defaults', keywords: 'reset restore clear cache defaults' },
   // About
@@ -264,6 +268,15 @@ export function mountSettings() {
   let customInstructionsDraft = null
   let customInstructionsDirty = false
   let pendingHighlightKey = null
+  let updateInfo = state.availableUpdate
+  let updateBusy = false
+  let updateInstalling = false
+  let updateError = ''
+  let telemetryPreview = null
+  let telemetryPreviewOpen = false
+  let telemetryEndpointDraft = null
+  let aboutVerClicks = 0
+  let aboutVerTimer = null
   const authBusy = new Set()
   const prevAuthState = new Map()
   const expandedAccounts = new Set()
@@ -1642,13 +1655,178 @@ export function mountSettings() {
       </div>` : `<div class="set-card"><div class="set-row"><span class="grow set-row-sub" style="white-space:normal">No SSH servers configured yet. Open SSH Manager to add a VPS or remote host.</span></div></div>`}`
   }
 
+  async function checkUpdatesNow(channelOverride = null) {
+    if (updateBusy) return
+    updateBusy = true
+    updateError = ''
+    renderBody()
+    try {
+      const ch = channelOverride || state.settings?.updateChannel || 'stable'
+      const res = await api.checkUpdates(ch)
+      updateInfo = res
+      setAvailableUpdate(res)
+      if (res.updateAvailable) {
+        toast(`Update available: ${res.latestVersion || res.latestTag || 'new build'}`, 'info', 4000)
+      } else if (!res.note) {
+        toast(`Star Code v${res.currentVersion} is up to date`, 'ok', 2800)
+      }
+    } catch (err) {
+      updateError = err.message || 'Could not reach GitHub Releases'
+      toast(`Update check failed: ${updateError}`, 'error')
+    } finally {
+      updateBusy = false
+      renderBody()
+    }
+  }
+
+  async function installUpdateNow() {
+    if (updateInstalling) return
+    updateInstalling = true
+    updateError = ''
+    renderBody()
+    try {
+      const ch = state.settings?.updateChannel || 'stable'
+      const res = await api.installUpdate(ch)
+      toast(res?.message || 'Update installed — restarting Star Code…', 'ok', 6000)
+    } catch (err) {
+      updateError = err.message || 'Update installation failed'
+      toast(`Install failed: ${updateError}`, 'error', 5000)
+    } finally {
+      updateInstalling = false
+      renderBody()
+    }
+  }
+
+  async function toggleTelemetryPreview() {
+    telemetryPreviewOpen = !telemetryPreviewOpen
+    if (telemetryPreviewOpen) {
+      try {
+        telemetryPreview = await api.telemetryPreview()
+      } catch (err) {
+        toast(`Could not load telemetry preview: ${err.message}`, 'error')
+        telemetryPreviewOpen = false
+      }
+    }
+    renderBody()
+  }
+
   // ═════════ 11. Maintenance ═════════
   function maintenanceHtml() {
+    const s = state.settings
     const ready = state.providers.filter((p) => p.enabled && p.available).length
     const openThreads = state.threads.filter((t) => t.status !== 'settled').length
     const settledThreads = state.threads.length - openThreads
+    const channel = s?.updateChannel === 'nightly' ? 'nightly' : 'stable'
+    const autoCheck = s ? s.autoCheckUpdates !== false : true
+    const telemOn = s ? s.telemetryEnabled !== false : true
+    const epVal = telemetryEndpointDraft !== null ? telemetryEndpointDraft : (s?.telemetryEndpoint || '')
+    const u = updateInfo || state.availableUpdate
+    const curVer = u?.currentVersion || '0.2.0'
+    const curCommit = u?.currentCommit ? ` (${u.currentCommit.slice(0, 7)})` : ''
+    const statusBadge = updateBusy
+      ? `<span class="badge info">Checking…</span>`
+      : u?.updateAvailable
+        ? `<span class="badge info">Update: ${esc(u.latestVersion || u.latestTag || 'available')}</span>`
+        : u
+          ? `<span class="badge ok">Up to date</span>`
+          : `<span class="badge">v${esc(curVer)}</span>`
 
     return `
+      <h2 class="set-h">App updates</h2>
+      <p class="set-desc">Update Star Code directly from GitHub Releases whenever a new release or commit is pushed. Packages are SHA-256 verified before replacing your binary.</p>
+      <div class="set-card" data-setting-key="updateChannel">
+        <div class="set-row">
+          <div class="grow">
+            <div class="set-row-title">
+              <span>Star Code v${esc(curVer)}${esc(curCommit)}</span>
+              ${statusBadge}
+            </div>
+            <div class="set-row-sub">${
+              u?.updateAvailable
+                ? `Newer build ready on the ${channel === 'nightly' ? 'Latest (main)' : 'Stable'} channel.`
+                : 'Checks GitHub Releases (hidesname/starcode) for newer Windows builds.'
+            }</div>
+          </div>
+          <div class="set-row-ctl">
+            ${u?.updateAvailable && u?.canSelfUpdate ? `
+              <button type="button" class="btn sm btn-light" data-maint="install-update" ${updateInstalling ? 'disabled' : ''}>${icon('download', 'ti-xs')}${updateInstalling ? 'Installing…' : 'Download & Install'}</button>
+            ` : ''}
+            <button type="button" class="btn sm btn-quiet" data-maint="check-update" ${updateBusy || updateInstalling ? 'disabled' : ''}>${icon('refresh', 'ti-xs')}${updateBusy ? 'Checking…' : 'Check now'}</button>
+          </div>
+        </div>
+        ${(u?.note || updateError || u?.releaseNotes || u?.releaseUrl) ? `
+          <div class="set-row stack upd-detail-row">
+            ${updateError ? `<div class="test-result bad">${icon('alert-triangle', 'ti-xs')}<span>${esc(updateError)}</span></div>` : ''}
+            ${!updateError && u?.note ? `<div class="set-row-sub">${esc(u.note)}</div>` : ''}
+            ${u?.releaseNotes ? `<pre class="upd-notes">${esc(u.releaseNotes.slice(0, 600))}</pre>` : ''}
+            ${u?.releaseUrl ? `<div><a class="cat-key-link" href="${esc(u.releaseUrl)}" target="_blank" rel="noopener noreferrer">View on GitHub ${icon('world', 'ti-xs')}</a></div>` : ''}
+          </div>` : ''}
+        <div class="set-row">
+          <div class="grow">
+            <div class="set-row-title">Update channel</div>
+            <div class="set-row-sub">${channel === 'nightly' ? 'Latest (main) updates on every push to GitHub main.' : 'Stable installs tagged GitHub releases (v*).'}</div>
+          </div>
+          <div class="set-row-ctl">
+            <div class="seg" role="group" aria-label="Update channel">
+              <button type="button" data-g="updateChannel" data-v="stable" aria-pressed="${channel === 'stable'}">Stable</button>
+              <button type="button" data-g="updateChannel" data-v="nightly" aria-pressed="${channel === 'nightly'}">Latest (main)</button>
+            </div>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="autoCheckUpdates">
+          <div class="grow">
+            <div class="set-row-title">Auto-check on launch</div>
+            <div class="set-row-sub">Silently check GitHub Releases shortly after Star Code starts.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${autoCheck}" data-g="autoCheckUpdates" aria-label="Auto-check on launch"></button>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="set-h">Minimal privacy telemetry</h2>
+      <p class="set-desc">Helps measure active installs and version adoption with zero personal data. Respects the <code>DO_NOT_TRACK=1</code> environment variable and can be turned off at any time.</p>
+      <div class="set-card" data-setting-key="telemetryEnabled">
+        <div class="set-row">
+          <div class="grow">
+            <div class="set-row-title">Anonymous usage telemetry</div>
+            <div class="set-row-sub">Sends only a random install UUID, app version, OS/arch, and channel (never prompts, emails, paths, or IPs).</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${telemOn}" data-g="telemetryEnabled" aria-label="Anonymous usage telemetry"></button>
+          </div>
+        </div>
+        <div class="set-row">
+          <div class="grow">
+            <div class="set-row-title">Inspect exact telemetry payload</div>
+            <div class="set-row-sub">Verify the exact JSON Star Code sends — nothing hidden.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="btn sm btn-quiet" data-maint="inspect-telemetry">${telemetryPreviewOpen ? 'Hide payload' : 'Inspect payload'}</button>
+          </div>
+        </div>
+        ${telemetryPreviewOpen && telemetryPreview ? `
+          <div class="set-row stack">
+            <div class="telem-preview-box">
+              <div class="telem-meta-row">
+                <span class="badge ${telemetryPreview.enabled ? 'ok' : ''}">${telemetryPreview.doNotTrack ? 'Disabled via DO_NOT_TRACK' : telemetryPreview.enabled ? 'Enabled' : 'Opted out'}</span>
+                <span class="secondary">${telemetryPreview.endpointConfigured ? 'Collector endpoint configured' : 'No collector endpoint configured (local-only)'}</span>
+              </div>
+              <pre class="telem-json">${esc(JSON.stringify(telemetryPreview.payload, null, 2))}</pre>
+              <ul class="telem-fields">
+                ${(telemetryPreview.fieldsExplanation || []).map((f) => `<li>${esc(f)}</li>`).join('')}
+              </ul>
+            </div>
+          </div>` : ''}
+        <div class="set-row stack">
+          <div class="set-row-title">Custom telemetry endpoint <span class="secondary" style="font-weight:400;font-size:12px">(optional)</span></div>
+          <div class="telem-ep-row">
+            <input type="url" class="input mono" data-telem-ep value="${esc(epVal)}" placeholder="Default release endpoint (leave empty unless self-hosting)" spellcheck="false" />
+            <button type="button" class="btn sm btn-quiet" data-maint="save-telem-ep">Save</button>
+          </div>
+        </div>
+      </div>
+
       <h2 class="set-h">Backup &amp; portability</h2>
       <p class="set-desc">Export your Star Code preferences (excluding API keys, OAuth tokens, and SSH credentials) or restore from a JSON backup.</p>
       <div class="set-card" data-setting-key="exportSettings">
@@ -1720,6 +1898,7 @@ export function mountSettings() {
     return `<div class="about-hero" data-setting-key="aboutInfo">
         <img src="/assets/starsides.svg" alt="" />
         <span class="name">Star Code</span>
+        <button type="button" class="about-ver-pill mono" data-about-ver>v0.2.0</button>
         <span class="tag">A local-first coding agent workspace. Bring any model API or agent CLI, keep every thread, diff, checkpoint, and SSH host on your machine.</span>
       </div>
       <div class="set-card">
@@ -1877,6 +2056,10 @@ export function mountSettings() {
       if (saveBtn) saveBtn.disabled = !customInstructionsDirty
       return
     }
+    if (e.target.matches('[data-telem-ep]')) {
+      telemetryEndpointDraft = e.target.value
+      return
+    }
     const f = e.target.dataset.f
     if (f && editor) {
       editor[f] = e.target.value
@@ -2002,10 +2185,38 @@ export function mountSettings() {
       return
     }
 
+    if (e.target.closest('[data-about-ver]')) {
+      aboutVerClicks += 1
+      clearTimeout(aboutVerTimer)
+      if (aboutVerClicks >= 5) {
+        aboutVerClicks = 0
+        setUI({ settings: false })
+        openOwnerPortal()
+      } else {
+        aboutVerTimer = setTimeout(() => { aboutVerClicks = 0 }, 2500)
+      }
+      return
+    }
+
     const maintBtn = e.target.closest('[data-maint]')
     if (maintBtn) {
       const act = maintBtn.dataset.maint
-      if (act === 'export') exportSettingsJson()
+      if (act === 'check-update') checkUpdatesNow()
+      else if (act === 'install-update') installUpdateNow()
+      else if (act === 'inspect-telemetry') toggleTelemetryPreview()
+      else if (act === 'save-telem-ep') {
+        const val = (telemetryEndpointDraft !== null ? telemetryEndpointDraft : (state.settings?.telemetryEndpoint || '')).trim()
+        if (val && !/^https?:\/\//i.test(val)) {
+          toast('Telemetry endpoint must be empty or start with https:// or http://', 'error')
+          return
+        }
+        saveSettings({ telemetryEndpoint: val }).then(() => {
+          telemetryEndpointDraft = null
+          toast('Telemetry endpoint saved', 'ok')
+          if (telemetryPreviewOpen) api.telemetryPreview().then((p) => { telemetryPreview = p; renderBody() }).catch(() => {})
+        })
+      }
+      else if (act === 'export') exportSettingsJson()
       else if (act === 'reset-ui') {
         saveJSON('sc.collapsed', {})
         try { localStorage.removeItem('sc.termHeight') } catch { /* ignore */ }
@@ -2131,6 +2342,12 @@ export function mountSettings() {
         saveSettings({ compactDensity: gBtn.dataset.v === 'compact' })
       } else if (g === 'sendKey') {
         saveSettings({ sendKey: gBtn.dataset.v })
+      } else if (g === 'updateChannel') {
+        const nextCh = gBtn.dataset.v === 'nightly' ? 'nightly' : 'stable'
+        saveSettings({ updateChannel: nextCh }).then(() => {
+          if (telemetryPreviewOpen) api.telemetryPreview().then((p) => { telemetryPreview = p; renderBody() }).catch(() => {})
+          checkUpdatesNow(nextCh)
+        })
       } else if (g === 'provider') {
         const items = state.providers.map((p) => ({ value: p.id, label: p.name, sub: `${kindInfo(p.kind).label} · ${providerStatus(p).label}`, disabled: !p.enabled }))
         openDropdown(gBtn, items, s.defaultProviderId, (v) => {
@@ -2202,12 +2419,18 @@ export function mountSettings() {
           diffWrapLines: false,
           terminalCursorBlink: true,
           enableSshTools: true,
+          autoCheckUpdates: true,
+          telemetryEnabled: true,
         }
         if (Object.hasOwn(boolDefaults, g)) {
           const cur = s[g] === undefined ? boolDefaults[g] : !!s[g]
           const next = !cur
           gBtn.setAttribute('aria-checked', String(next))
-          saveSettings({ [g]: next })
+          saveSettings({ [g]: next }).then(() => {
+            if (g === 'telemetryEnabled' && telemetryPreviewOpen) {
+              api.telemetryPreview().then((p) => { telemetryPreview = p; renderBody() }).catch(() => {})
+            }
+          })
         }
       }
     }
@@ -2778,5 +3001,9 @@ export function mountSettings() {
   on('projects', () => { if (modal && !navFilter && state.ui.settingsTab === 'projects') renderBody() })
   on('sshHosts', () => { if (modal && !navFilter && state.ui.settingsTab === 'connections') renderBody() })
   on('settings', refresh)
+  on('update', (u) => {
+    updateInfo = u
+    if (modal && !navFilter && state.ui.settingsTab === 'maintenance') renderBody()
+  })
   on('connection', () => { renderNav(); refresh() })
 }

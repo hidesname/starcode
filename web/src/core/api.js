@@ -41,6 +41,13 @@ export const api = {
   // Bootstrap & host
   bootstrap: () => request('GET', '/api/bootstrap'),
   telemetry: () => request('GET', '/api/telemetry'),
+  telemetryPreview: () => request('GET', '/api/telemetry/preview'),
+  checkUpdates: (channel = null) => request('GET', channel ? `/api/updates/check?channel=${enc(channel)}` : '/api/updates/check'),
+  installUpdate: (channel = null) => request('POST', '/api/updates/install', { channel: channel || null }),
+  ownerConfig: () => request('GET', '/api/owner/config'),
+  saveOwnerConfig: (serverUrl, adminKey = null) => request('POST', '/api/owner/config', { serverUrl, adminKey: adminKey || null }),
+  clearOwnerConfig: () => request('DELETE', '/api/owner/config'),
+  ownerStats: (skipGithub = false) => request('GET', skipGithub ? '/api/owner/stats?skipGithub=1' : '/api/owner/stats'),
   usage: (range = 'all') => request('GET', `/api/usage?range=${enc(range)}`),
 
   // Projects

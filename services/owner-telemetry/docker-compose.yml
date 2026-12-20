@@ -1,0 +1,16 @@
+services:
+  owner-telemetry:
+    build: .
+    container_name: star-code-owner-telemetry
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - PORT=8787
+      - HOST=0.0.0.0
+      - DATA_DIR=/data
+      - TRUST_PROXY=1
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - ./data:/data
