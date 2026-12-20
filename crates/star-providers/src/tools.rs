@@ -561,6 +561,7 @@ fn run_subagent_tool<'a>(
         subagent_depth: ctx.req.subagent_depth + 1,
         read_only_tools: read_only,
         system_override: Some(system_override),
+        custom_instructions: None,
     };
 
     let (child_tx, mut child_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1449,6 +1450,7 @@ mod tests {
                 subagent_depth: 0,
                 read_only_tools: false,
                 system_override: None,
+                custom_instructions: None,
             },
             tx,
             gate: Arc::new(AutoDecline),

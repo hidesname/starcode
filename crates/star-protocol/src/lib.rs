@@ -578,6 +578,37 @@ fn default_bg_placement() -> String {
 fn default_bg_opacity() -> u8 {
     85
 }
+fn default_sidebar_nav_items() -> Vec<String> {
+    vec![
+        "prs".into(),
+        "scheduled".into(),
+        "ideas".into(),
+        "skills".into(),
+        "connectors".into(),
+        "ssh".into(),
+    ]
+}
+fn default_project_order() -> String {
+    "recent".into()
+}
+fn default_chat_font_size() -> u8 {
+    15
+}
+fn default_send_key() -> String {
+    "enter".into()
+}
+fn default_terminal_font_size() -> u8 {
+    13
+}
+fn default_terminal_cursor_style() -> String {
+    "bar".into()
+}
+fn default_terminal_scrollback() -> u32 {
+    5000
+}
+fn default_ssh_timeout_secs() -> u64 {
+    60
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -600,6 +631,108 @@ pub struct AppSettings {
     /// Optional cache-buster version when a user-uploaded background image exists.
     #[serde(default)]
     pub custom_background_version: Option<u64>,
+
+    // ── General: Notifications, Sidebar & Confirmations ──
+    /// Show an in-app toast when another thread finishes, fails, or requests approval.
+    #[serde(default = "default_true")]
+    pub in_app_notifications: bool,
+    /// Show OS desktop notifications when the window is unfocused.
+    #[serde(default)]
+    pub desktop_notifications: bool,
+    /// Visible sidebar hub navigation entries (`prs`, `scheduled`, `ideas`, `skills`, `connectors`, `ssh`).
+    #[serde(default = "default_sidebar_nav_items")]
+    pub sidebar_nav_items: Vec<String>,
+    /// Project ordering in sidebar & palette: `"recent"` | `"name"` | `"created"`.
+    #[serde(default = "default_project_order")]
+    pub project_order: String,
+    /// Surface active / waiting-approval threads in a dedicated Working section at top of sidebar.
+    #[serde(default = "default_true")]
+    pub working_section: bool,
+    /// Show the collapsible Settled threads section in the sidebar footer.
+    #[serde(default = "default_true")]
+    pub show_settled_section: bool,
+    /// Ask for confirmation before deleting a thread.
+    #[serde(default = "default_true")]
+    pub confirm_delete_thread: bool,
+    /// Require a second click on the inline settle icon before archiving a thread.
+    #[serde(default)]
+    pub confirm_settle_thread: bool,
+    /// Require a second click before removing a project from the sidebar.
+    #[serde(default = "default_true")]
+    pub confirm_delete_project: bool,
+    /// Ask before closing active terminal tabs with running shells.
+    #[serde(default)]
+    pub confirm_close_terminal: bool,
+
+    // ── Appearance & Privacy ──
+    /// Chat prose font size in px (`13..=18`).
+    #[serde(default = "default_chat_font_size")]
+    pub chat_font_size: u8,
+    /// Tighter sidebar rows and message spacing for higher information density.
+    #[serde(default)]
+    pub compact_density: bool,
+    /// Blur email addresses across Providers, Accounts, and Usage until clicked.
+    #[serde(default = "default_true")]
+    pub blur_emails: bool,
+
+    // ── Chat & Composer ──
+    /// Submit shortcut: `"enter"` (Enter sends, Shift+Enter newline) or `"mod-enter"` (Ctrl+Enter sends).
+    #[serde(default = "default_send_key")]
+    pub send_key: String,
+    /// Show the live context window meter ring inside the composer capsule.
+    #[serde(default = "default_true")]
+    pub show_context_ring: bool,
+    /// Keep completed `Worked for …` activity timelines expanded by default.
+    #[serde(default)]
+    pub expand_work_by_default: bool,
+    /// Show model, token usage, speed, and cost metadata below assistant responses.
+    #[serde(default = "default_true")]
+    pub show_message_meta: bool,
+    /// Show relative timestamps on sidebar thread rows and messages.
+    #[serde(default = "default_true")]
+    pub show_timestamps: bool,
+
+    // ── Diffs & Git ──
+    /// Automatically capture a hidden Git checkpoint after each completed agent turn.
+    #[serde(default = "default_true")]
+    pub auto_checkpoints: bool,
+    /// Enable isolated Git worktree creation by default for new threads.
+    #[serde(default)]
+    pub default_worktree: bool,
+    /// Automatically open the Changes drawer when an agent run finishes in a Git repo.
+    #[serde(default)]
+    pub auto_open_diff_on_finish: bool,
+    /// Soft-wrap long lines inside the unified diff viewer.
+    #[serde(default)]
+    pub diff_wrap_lines: bool,
+
+    // ── Terminal ──
+    /// Preferred local shell id (`""` = auto-detect default, or `"powershell"`, `"pwsh"`, `"cmd"`, etc.).
+    #[serde(default)]
+    pub terminal_default_shell: String,
+    /// Terminal font size in px (`11..=18`).
+    #[serde(default = "default_terminal_font_size")]
+    pub terminal_font_size: u8,
+    /// Terminal cursor shape: `"bar"` | `"block"` | `"underline"`.
+    #[serde(default = "default_terminal_cursor_style")]
+    pub terminal_cursor_style: String,
+    /// Blink the terminal cursor.
+    #[serde(default = "default_true")]
+    pub terminal_cursor_blink: bool,
+    /// Terminal scrollback buffer size (`1000..=25000`).
+    #[serde(default = "default_terminal_scrollback")]
+    pub terminal_scrollback: u32,
+
+    // ── Agents & Connections ──
+    /// Optional global instructions appended to every agent turn across all providers.
+    #[serde(default)]
+    pub custom_instructions: String,
+    /// Expose saved SSH hosts & built-in SSH MCP tools to AI agents.
+    #[serde(default = "default_true")]
+    pub enable_ssh_tools: bool,
+    /// Default SSH command execution timeout in seconds (`5..=900`).
+    #[serde(default = "default_ssh_timeout_secs")]
+    pub ssh_default_timeout_secs: u64,
 }
 
 impl Default for AppSettings {
@@ -615,6 +748,36 @@ impl Default for AppSettings {
             background_placement: default_bg_placement(),
             background_opacity: default_bg_opacity(),
             custom_background_version: None,
+            in_app_notifications: true,
+            desktop_notifications: false,
+            sidebar_nav_items: default_sidebar_nav_items(),
+            project_order: default_project_order(),
+            working_section: true,
+            show_settled_section: true,
+            confirm_delete_thread: true,
+            confirm_settle_thread: false,
+            confirm_delete_project: true,
+            confirm_close_terminal: false,
+            chat_font_size: default_chat_font_size(),
+            compact_density: false,
+            blur_emails: true,
+            send_key: default_send_key(),
+            show_context_ring: true,
+            expand_work_by_default: false,
+            show_message_meta: true,
+            show_timestamps: true,
+            auto_checkpoints: true,
+            default_worktree: false,
+            auto_open_diff_on_finish: false,
+            diff_wrap_lines: false,
+            terminal_default_shell: String::new(),
+            terminal_font_size: default_terminal_font_size(),
+            terminal_cursor_style: default_terminal_cursor_style(),
+            terminal_cursor_blink: true,
+            terminal_scrollback: default_terminal_scrollback(),
+            custom_instructions: String::new(),
+            enable_ssh_tools: true,
+            ssh_default_timeout_secs: default_ssh_timeout_secs(),
         }
     }
 }

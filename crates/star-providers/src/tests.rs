@@ -66,6 +66,7 @@ fn request(p: ProviderConfig, cwd: &std::path::Path, mode: PermissionMode, promp
         subagent_depth: 0,
         read_only_tools: false,
         system_override: None,
+        custom_instructions: None,
     }
 }
 

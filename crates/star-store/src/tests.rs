@@ -587,3 +587,47 @@ fn enum_strings_match_protocol() {
     assert_eq!(enum_str(&PermissionMode::AutoAcceptEdits).unwrap(), "auto-accept-edits");
     assert_eq!(enum_parse::<ApprovalState>("declined"), Some(ApprovalState::Declined));
 }
+
+#[test]
+fn extended_settings_round_trip_and_legacy_compat() {
+    let legacy_json = r#"{
+        "defaultProviderId": "codex-cli",
+        "defaultModelId": "gpt-5.4",
+        "defaultEffort": "Medium",
+        "defaultPermissionMode": "full-access",
+        "reducedMotion": true,
+        "showHostTelemetry": false
+    }"#;
+    let parsed: AppSettings = serde_json::from_str(legacy_json).expect("legacy settings deserialize");
+    assert_eq!(parsed.default_provider_id, "codex-cli");
+    assert!(parsed.reduced_motion);
+    assert!(!parsed.show_host_telemetry);
+    assert!(parsed.in_app_notifications);
+    assert!(parsed.working_section);
+    assert!(parsed.blur_emails);
+    assert!(parsed.auto_checkpoints);
+    assert!(parsed.enable_ssh_tools);
+    assert_eq!(parsed.chat_font_size, 15);
+    assert_eq!(parsed.terminal_font_size, 13);
+    assert_eq!(parsed.send_key, "enter");
+    assert_eq!(parsed.ssh_default_timeout_secs, 60);
+    assert_eq!(parsed.sidebar_nav_items.len(), 6);
+
+    let s = store();
+    let mut next = s.get_settings().unwrap();
+    next.project_order = "name".into();
+    next.send_key = "mod-enter".into();
+    next.compact_density = true;
+    next.auto_checkpoints = false;
+    next.enable_ssh_tools = false;
+    next.custom_instructions = "Prefer concise Rust".into();
+    next.sidebar_nav_items = vec!["prs".into(), "ssh".into()];
+    let saved = s.save_settings(&next).unwrap();
+    assert_eq!(saved.project_order, "name");
+    assert_eq!(saved.send_key, "mod-enter");
+    assert!(saved.compact_density);
+    assert!(!saved.auto_checkpoints);
+    assert!(!saved.enable_ssh_tools);
+    assert_eq!(saved.custom_instructions, "Prefer concise Rust");
+    assert_eq!(saved.sidebar_nav_items, vec!["prs", "ssh"]);
+}

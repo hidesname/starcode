@@ -152,7 +152,23 @@ pub async fn dispatch_user_message(
         text.clone()
     };
 
-    let ssh_hosts = state.store.list_ssh_hosts().unwrap_or_default();
+    let settings = state.store.get_settings().unwrap_or_default();
+    let (ssh_hosts, ssh_mcp) = if settings.enable_ssh_tools {
+        (
+            state.store.list_ssh_hosts().unwrap_or_default(),
+            Some(state.ssh_mcp_endpoint()),
+        )
+    } else {
+        (Vec::new(), None)
+    };
+    let custom_instructions = {
+        let trimmed = settings.custom_instructions.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    };
     let run_req = RunRequest {
         thread_id: thread_id.clone(),
         run_id: run_id.clone(),
@@ -164,10 +180,11 @@ pub async fn dispatch_user_message(
         history,
         user_prompt: effective_prompt,
         ssh_hosts,
-        ssh_mcp: Some(state.ssh_mcp_endpoint()),
+        ssh_mcp,
         subagent_depth: 0,
         read_only_tools: false,
         system_override: None,
+        custom_instructions,
     };
 
     let state_bg = state.clone();
@@ -565,27 +582,34 @@ async fn execute_turn_task(
         return;
     }
 
-    // Capture a non-intrusive hidden-ref Git checkpoint if inside a Git workspace.
+    // Capture a non-intrusive hidden-ref Git checkpoint if enabled and inside a Git workspace.
     let mut checkpoint = None;
-    if let Some(dir) = cwd {
-        let cp_id = new_id();
-        let existing_count = state
-            .store
-            .list_checkpoints(&thread_id)
-            .map(|v| v.len())
-            .unwrap_or(0);
-        if let Ok(Some(git_ref)) =
-            star_workspace::capture_checkpoint(std::path::Path::new(&dir), &cp_id).await
-        {
-            let cp = Checkpoint {
-                id: cp_id,
-                thread_id: thread_id.clone(),
-                run_id: run_id.clone(),
-                label: format!("Checkpoint {}", existing_count + 1),
-                git_ref: Some(git_ref),
-                created_at: now_rfc3339(),
-            };
-            checkpoint = Some(cp);
+    let auto_checkpoints = state
+        .store
+        .get_settings()
+        .map(|s| s.auto_checkpoints)
+        .unwrap_or(true);
+    if auto_checkpoints {
+        if let Some(dir) = cwd {
+            let cp_id = new_id();
+            let existing_count = state
+                .store
+                .list_checkpoints(&thread_id)
+                .map(|v| v.len())
+                .unwrap_or(0);
+            if let Ok(Some(git_ref)) =
+                star_workspace::capture_checkpoint(std::path::Path::new(&dir), &cp_id).await
+            {
+                let cp = Checkpoint {
+                    id: cp_id,
+                    thread_id: thread_id.clone(),
+                    run_id: run_id.clone(),
+                    label: format!("Checkpoint {}", existing_count + 1),
+                    git_ref: Some(git_ref),
+                    created_at: now_rfc3339(),
+                };
+                checkpoint = Some(cp);
+            }
         }
     }
 

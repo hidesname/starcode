@@ -299,12 +299,26 @@ pub(crate) fn cli_prompt(ctx: &TurnCtx, max_len: usize) -> String {
         String::new()
     };
 
+    let custom_prefix = ctx
+        .req
+        .custom_instructions
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(|instr| {
+            format!(
+                "<star_code_custom_instructions>\n{instr}\n</star_code_custom_instructions>\n\n"
+            )
+        })
+        .unwrap_or_default();
+    let prefix = format!("{ssh_prefix}{custom_prefix}");
+
     let conv = conversation(&ctx.req.history, &ctx.req.user_prompt);
     let (current, prior) = conv.split_last().expect("conversation always has the prompt");
     if prior.is_empty() {
-        return format!("{ssh_prefix}{}", current.1);
+        return format!("{prefix}{}", current.1);
     }
-    let budget = max_len.saturating_sub(current.1.len() + ssh_prefix.len() + 200);
+    let budget = max_len.saturating_sub(current.1.len() + prefix.len() + 200);
     let mut parts: Vec<String> = Vec::new();
     let mut used = 0usize;
     for (role, text) in prior.iter().rev().take(30) {
@@ -321,11 +335,11 @@ pub(crate) fn cli_prompt(ctx: &TurnCtx, max_len: usize) -> String {
         parts.push(entry);
     }
     if parts.is_empty() {
-        return format!("{ssh_prefix}{}", current.1);
+        return format!("{prefix}{}", current.1);
     }
     parts.reverse();
     format!(
-        "{ssh_prefix}<previous_conversation>\n{}\n</previous_conversation>\n\nContinue the conversation above. Current request:\n{}",
+        "{prefix}<previous_conversation>\n{}\n</previous_conversation>\n\nContinue the conversation above. Current request:\n{}",
         parts.join("\n\n"),
         current.1
     )

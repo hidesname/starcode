@@ -4,7 +4,7 @@
 
 import { state, on, setUI, contextCwd, saveJSON } from '../store.js'
 import { api } from '../api.js'
-import { icon, esc, el, basename, clamp, copyText, openDropdown, toast } from '../util.js'
+import { icon, esc, el, basename, clamp, copyText, openDropdown, armed, toast } from '../util.js'
 
 const XTERM_THEME = {
   background: '#0b0b0b',
@@ -82,7 +82,8 @@ export function mountTerminalDrawer(root) {
   api.terminalShells().then((list) => {
     if (Array.isArray(list) && list.length) {
       shells = list
-      defaultShell = list[0].id
+      const pref = state.settings?.terminalDefaultShell
+      defaultShell = pref && list.some((s) => s.id === pref) ? pref : list[0].id
     }
   }).catch(() => {})
 
@@ -198,27 +199,54 @@ export function mountTerminalDrawer(root) {
     })
   }
 
-  function createTab({ shellId = defaultShell, cwd = contextCwd(), initialCommand = null, sshHost = null } = {}) {
+  function termPrefs() {
+    const s = state.settings
+    return {
+      shell: s?.terminalDefaultShell || '',
+      fontSize: Number.isFinite(s?.terminalFontSize) ? clamp(s.terminalFontSize, 11, 18) : 13,
+      cursorStyle: ['bar', 'block', 'underline'].includes(s?.terminalCursorStyle) ? s.terminalCursorStyle : 'bar',
+      cursorBlink: s?.terminalCursorBlink !== false,
+      scrollback: Number.isFinite(s?.terminalScrollback) ? clamp(s.terminalScrollback, 500, 50000) : 5000,
+    }
+  }
+
+  function applyTerminalSettings() {
+    const prefs = termPrefs()
+    if (prefs.shell && shells.some((sh) => sh.id === prefs.shell)) {
+      defaultShell = prefs.shell
+    }
+    for (const t of tabs) {
+      t.term.options.fontSize = prefs.fontSize
+      t.term.options.cursorStyle = prefs.cursorStyle
+      t.term.options.cursorBlink = prefs.cursorBlink
+      t.term.options.scrollback = prefs.scrollback
+    }
+    requestAnimationFrame(fitActive)
+  }
+
+  function createTab({ shellId = null, cwd = contextCwd(), initialCommand = null, sshHost = null } = {}) {
     if (!window.Terminal || !window.FitAddon) {
       toast('xterm.js assets failed to load', 'error')
       return null
     }
+    const prefs = termPrefs()
+    const chosenShell = shellId || (prefs.shell && shells.some((sh) => sh.id === prefs.shell) ? prefs.shell : defaultShell)
     const id = `term-${Date.now()}-${nextTabNum}`
     const num = nextTabNum++
-    const shellMeta = shells.find((s) => s.id === shellId) || shells[0]
+    const shellMeta = shells.find((s) => s.id === chosenShell) || shells[0]
     const pane = el(`<div class="term-pane" data-pane="${esc(id)}"></div>`)
     stage.appendChild(pane)
 
     const term = new window.Terminal({
       theme: XTERM_THEME,
       fontFamily: "'JetBrains Mono', 'Cascadia Code', 'Cascadia Mono', Consolas, 'Courier New', monospace",
-      fontSize: 13,
+      fontSize: prefs.fontSize,
       lineHeight: 1.28,
       letterSpacing: 0,
-      cursorBlink: true,
-      cursorStyle: 'bar',
+      cursorBlink: prefs.cursorBlink,
+      cursorStyle: prefs.cursorStyle,
       cursorWidth: 2,
-      scrollback: 5000,
+      scrollback: prefs.scrollback,
       smoothScrollDuration: 90,
       allowProposedApi: true,
       macOptionIsMeta: true,
@@ -238,7 +266,7 @@ export function mountTerminalDrawer(root) {
       id,
       num,
       sshHostId: sshHost ? sshHost.id : null,
-      shellId: sshHost ? null : (shellMeta?.id || shellId),
+      shellId: sshHost ? null : (shellMeta?.id || chosenShell),
       label: sshHost ? `${sshHost.username}@${sshHost.name}` : (shellMeta?.label || 'PowerShell'),
       cwd: sshHost ? `ssh://${sshHost.username}@${sshHost.host}:${sshHost.port}` : (cwd || null),
       el: pane,
@@ -392,6 +420,10 @@ export function mountTerminalDrawer(root) {
     const closeBtn = e.target.closest('[data-close-tab]')
     if (closeBtn) {
       e.stopPropagation()
+      const targetTab = tabs.find((t) => t.id === closeBtn.dataset.closeTab)
+      if (state.settings?.confirmCloseTerminal && targetTab?.alive) {
+        if (!armed(closeBtn)) return
+      }
       closeTab(closeBtn.dataset.closeTab)
       return
     }
@@ -497,6 +529,7 @@ export function mountTerminalDrawer(root) {
   on('ui', (patch) => { if ('terminalDrawer' in patch) toggle() })
   on('route', renderCwd)
   on('active', renderCwd)
+  on('settings', applyTerminalSettings)
   on('terminal:exec', ({ command, cwd }) => {
     if (!command) return
     let t = activeTab()

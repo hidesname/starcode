@@ -119,6 +119,8 @@ pub struct RunRequest {
     pub read_only_tools: bool,
     /// Optional system prompt override used by delegated subagents.
     pub system_override: Option<String>,
+    /// Optional global user custom instructions appended to the prompt.
+    pub custom_instructions: Option<String>,
 }
 
 /// Result of [`ProviderRunner::probe_provider`] (`POST /api/providers/{id}/test`).
@@ -471,6 +473,16 @@ pub(crate) fn system_prompt(ctx: &TurnCtx) -> String {
     if !extra.is_empty() {
         s.push_str("\n\n");
         s.push_str(&extra.join("\n\n"));
+    }
+    if let Some(instr) = ctx
+        .req
+        .custom_instructions
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        s.push_str("\n\nUser custom instructions:\n");
+        s.push_str(instr);
     }
     s
 }

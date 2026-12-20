@@ -226,7 +226,7 @@ export function mountChat({ main, scroller, column, heroSub }) {
       root,
       slots,
       openStep: null,
-      workOpen: false,
+      workOpen: !!state.settings?.expandWorkByDefault,
       liveOpen: true,
       startedAt: Number.isFinite(createdMs) ? createdMs : null,
     }
@@ -407,6 +407,11 @@ export function mountChat({ main, scroller, column, heroSub }) {
 
   function paintMeta(m, entry) {
     if (isStreaming(m) || !m.text) { entry.slots.meta.innerHTML = ''; return }
+    const copyBtn = `<button type="button" class="icon-btn xs" data-copy-msg title="Copy response" aria-label="Copy response">${icon('copy')}</button>`
+    if (state.settings?.showMessageMeta === false) {
+      entry.slots.meta.innerHTML = copyBtn
+      return
+    }
     const bits = []
     if (m.modelLabel) bits.push(`<span class="ai-model-tag">${modelLogoHtml(m.modelLabel, m.modelLabel, null, 'brand-logo-xs')}<span>${esc(m.modelLabel)}</span></span>`)
     if (m.inputTokens != null || m.outputTokens != null) {
@@ -417,9 +422,10 @@ export function mountChat({ main, scroller, column, heroSub }) {
       bits.push(`<span class="num" title="${esc(durTitle)}">${esc(fmtTps(m.tokensPerSec))}</span>`)
     }
     if (m.costUsd != null && m.costUsd > 0) bits.push(`<span class="num">$${m.costUsd < 0.01 ? m.costUsd.toFixed(4) : m.costUsd.toFixed(2)}</span>`)
-    bits.push(`<span class="num" title="${esc(fmtTime(m.createdAt))}">${esc(fmtClock(m.createdAt))}</span>`)
-    entry.slots.meta.innerHTML = `<button type="button" class="icon-btn xs" data-copy-msg title="Copy response" aria-label="Copy response">${icon('copy')}</button>` +
-      bits.join('<span class="dot-sep"></span>')
+    if (state.settings?.showTimestamps !== false) {
+      bits.push(`<span class="num" title="${esc(fmtTime(m.createdAt))}">${esc(fmtClock(m.createdAt))}</span>`)
+    }
+    entry.slots.meta.innerHTML = copyBtn + bits.join('<span class="dot-sep"></span>')
   }
 
   function approvalHtml(a) {
@@ -636,6 +642,19 @@ export function mountChat({ main, scroller, column, heroSub }) {
   on('active:summary', onSummary)
   on('approval', onApproval)
   on('run:error', (ev) => { if (ev.thread_id === state.activeThreadId) withStick(paintError, true) })
+  on('settings', () => {
+    const expandDefault = !!state.settings?.expandWorkByDefault
+    for (const [id, entry] of entries) {
+      const m = findMsg(id)
+      if (!m) continue
+      if (!isStreaming(m)) {
+        entry.workOpen = expandDefault
+        const det = entry.slots.work.querySelector('details.work-summary:not(.work-live)')
+        if (det) det.open = expandDefault
+      }
+      paintMeta(m, entry)
+    }
+  })
 
   renderAll()
   return { renderAll, stick }

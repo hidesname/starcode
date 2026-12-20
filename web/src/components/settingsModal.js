@@ -1,12 +1,22 @@
-// src/components/settingsModal.js — 2-pane Starsides settings dialog:
-// Providers & Models (status, enable switch, add/edit custom provider,
-// Test & Fetch Models, save/delete), General & Permissions, Shortcuts, About.
+// src/components/settingsModal.js — Rich, categorized Starsides settings dialog:
+// Deep cross-tab search (`/`), breadcrumb header with per-section Restore defaults,
+// General (Notifications, Sidebar, Confirmations), Appearance & Backgrounds,
+// Chat, Diffs & Git, Terminal, Keybindings, Providers & Models, Defaults & safety,
+// Projects, SSH & remote, Maintenance (Export/Import/Reset), and About.
 
-import { state, on, setUI, setConfirmDeleteThread, providerById, EFFORTS, PERMISSION_MODES, PERMISSION_LABEL } from '../store.js'
-import { saveSettings } from '../actions.js'
+import {
+  state, on, setUI, setConfirmDeleteThread, providerById, saveJSON,
+  EFFORTS, PERMISSION_MODES, PERMISSION_LABEL, ALL_SIDEBAR_NAV_IDS,
+} from '../store.js'
+import {
+  saveSettings, openHub, openExplorer, fileManagerName, deleteProject,
+} from '../actions.js'
 import { api } from '../api.js'
-import { icon, esc, el, openDropdown, armed, toast } from '../util.js'
+import { icon, esc, el, openDropdown, openPopover, closePopover, armed, toast } from '../util.js'
 import { openModal } from './modal.js'
+import { openAddProject, openEditProject } from './addProject.js'
+import { HUB_ITEMS, HUB_ICONS } from './hubView.js'
+import { projectTileHtml, isImageProjectIcon } from '../projectIcon.js'
 import {
   openAuthFlowModal, renderAccountCardHtml, billingMeta,
   emailBlurHtml, maskEmailsHtml, redactEmailsPlain, cleanAccountText, handleEmailBlurClick,
@@ -32,11 +42,151 @@ const kindInfo = (k) => PROVIDER_KINDS.find((x) => x.value === k) || PROVIDER_KI
 const isHttp = (k) => !!kindInfo(k).http
 
 const TABS = [
-  { id: 'providers', label: 'Providers & Models', icon: 'cpu', badge: 'orange', group: 'Workspace' },
-  { id: 'appearance', label: 'Appearance', icon: 'palette', badge: 'indigo', group: 'Workspace' },
-  { id: 'general', label: 'General & Permissions', icon: 'adjustments', badge: 'slate', group: 'Workspace' },
-  { id: 'shortcuts', label: 'Keyboard Shortcuts', icon: 'command', badge: 'green', group: 'App' },
-  { id: 'about', label: 'About', icon: 'info-circle', badge: 'violet', group: 'App' },
+  { id: 'general', label: 'General', icon: 'settings', group: '' },
+  { id: 'appearance', label: 'Appearance', icon: 'palette', group: '' },
+  { id: 'chat', label: 'Chat', icon: 'message', group: '' },
+  { id: 'diffs', label: 'Diffs & Git', icon: 'file-diff', group: '' },
+  { id: 'terminal', label: 'Terminal', icon: 'terminal-2', group: '' },
+  { id: 'shortcuts', label: 'Keybindings', icon: 'command', group: '' },
+  { id: 'providers', label: 'Providers', icon: 'cpu', group: 'Agents' },
+  { id: 'agents', label: 'Defaults & safety', icon: 'shield-lock', group: 'Agents' },
+  { id: 'projects', label: 'Projects', icon: 'folder', group: 'Code' },
+  { id: 'connections', label: 'SSH & remote', icon: 'server', group: 'Code' },
+  { id: 'maintenance', label: 'Maintenance', icon: 'adjustments', group: '__foot__' },
+  { id: 'about', label: 'About', icon: 'info-circle', group: '__foot__' },
+]
+
+const PROJECT_ORDER_OPTIONS = [
+  { value: 'recent', label: 'Last activity', sub: 'Projects with newest threads appear first' },
+  { value: 'name', label: 'Name (A–Z)', sub: 'Alphabetical by project name' },
+  { value: 'created', label: 'Date added', sub: 'Order in which projects were added' },
+]
+
+const SCROLLBACK_OPTIONS = [
+  { value: '1000', label: '1,000 lines' },
+  { value: '5000', label: '5,000 lines' },
+  { value: '10000', label: '10,000 lines' },
+  { value: '25000', label: '25,000 lines' },
+]
+
+const SSH_TIMEOUT_OPTIONS = [
+  { value: '15', label: '15 seconds' },
+  { value: '30', label: '30 seconds' },
+  { value: '60', label: '60 seconds' },
+  { value: '120', label: '2 minutes' },
+  { value: '300', label: '5 minutes' },
+]
+
+const TAB_DEFAULTS = {
+  general: () => ({
+    inAppNotifications: true,
+    desktopNotifications: false,
+    sidebarNavItems: [...ALL_SIDEBAR_NAV_IDS],
+    projectOrder: 'recent',
+    workingSection: true,
+    showSettledSection: true,
+    showHostTelemetry: true,
+    confirmDeleteThread: true,
+    confirmSettleThread: false,
+    confirmDeleteProject: true,
+    confirmCloseTerminal: false,
+  }),
+  appearance: () => ({
+    chatFontSize: 15,
+    compactDensity: false,
+    reducedMotion: false,
+    blurEmails: true,
+    backgroundPreset: 'none',
+    backgroundPlacement: 'sidebar-header',
+    backgroundOpacity: 85,
+  }),
+  chat: () => ({
+    sendKey: 'enter',
+    showContextRing: true,
+    expandWorkByDefault: false,
+    showMessageMeta: true,
+    showTimestamps: true,
+  }),
+  diffs: () => ({
+    autoCheckpoints: true,
+    defaultWorktree: false,
+    autoOpenDiffOnFinish: false,
+    diffWrapLines: false,
+  }),
+  terminal: () => ({
+    terminalDefaultShell: '',
+    terminalFontSize: 13,
+    terminalCursorStyle: 'bar',
+    terminalCursorBlink: true,
+    terminalScrollback: 5000,
+  }),
+  agents: () => ({
+    defaultEffort: 'High',
+    defaultPermissionMode: 'supervised',
+    customInstructions: '',
+  }),
+  connections: () => ({
+    enableSshTools: true,
+    sshDefaultTimeoutSecs: 60,
+  }),
+}
+
+/** Deep searchable index so typing in Settings search finds any preference across all tabs. */
+const SETTINGS_INDEX = [
+  // General
+  { tab: 'general', key: 'desktopNotifications', section: 'Notifications', title: 'Desktop notifications', sub: 'System alerts when a thread finishes, fails, or needs approval while unfocused', keywords: 'alerts os banner system notify' },
+  { tab: 'general', key: 'inAppNotifications', section: 'Notifications', title: 'In-app notifications', sub: 'Show a toast when another thread finishes, fails, or needs approval', keywords: 'toast alert notify background thread' },
+  { tab: 'general', key: 'sidebarNavItems', section: 'Sidebar', title: 'Navigation entries', sub: 'Choose which workspace hub links appear in the sidebar', keywords: 'prs scheduled ideas skills connectors ssh nav links menu' },
+  { tab: 'general', key: 'projectOrder', section: 'Sidebar', title: 'Project order', sub: 'Order of projects in the sidebar and command palette', keywords: 'sort alphabetical recent created' },
+  { tab: 'general', key: 'workingSection', section: 'Sidebar', title: 'Working section', sub: 'Surface running and waiting-approval threads at the top of the sidebar', keywords: 'active running inbox fold' },
+  { tab: 'general', key: 'showSettledSection', section: 'Sidebar', title: 'Settled section', sub: 'Show the collapsible Settled archive drawer in the sidebar footer', keywords: 'archive settled footer' },
+  { tab: 'general', key: 'showHostTelemetry', section: 'Sidebar', title: 'Show host telemetry', sub: 'CPU, memory and disk bars in the top-right info card', keywords: 'cpu ram memory disk info card' },
+  { tab: 'general', key: 'confirmSettleThread', section: 'Confirmations', title: 'Archive / settle confirmation', sub: 'Require a second click on the inline settle action', keywords: 'archive settle second click' },
+  { tab: 'general', key: 'confirmDeleteThread', section: 'Confirmations', title: 'Delete thread confirmation', sub: 'Ask before permanently deleting a thread and its history', keywords: 'delete remove prompt modal' },
+  { tab: 'general', key: 'confirmDeleteProject', section: 'Confirmations', title: 'Remove project confirmation', sub: 'Require a second click before removing a project', keywords: 'delete project confirm' },
+  { tab: 'general', key: 'confirmCloseTerminal', section: 'Confirmations', title: 'Terminal close confirmation', sub: 'Ask before closing active terminal tabs with running shells', keywords: 'shell close tab confirm' },
+  // Appearance
+  { tab: 'appearance', key: 'chatFontSize', section: 'Typography & density', title: 'Chat text size', sub: 'Scale message prose and user prompt typography', keywords: 'font size zoom scale text' },
+  { tab: 'appearance', key: 'compactDensity', section: 'Typography & density', title: 'Interface density', sub: 'Switch between comfortable and compact sidebar & chat spacing', keywords: 'compact dense spacing rows' },
+  { tab: 'appearance', key: 'reducedMotion', section: 'Typography & density', title: 'Reduced motion', sub: 'Turn off transitions, animations, and shimmer effects', keywords: 'animation accessibility motion' },
+  { tab: 'appearance', key: 'blurEmails', section: 'Privacy', title: 'Blur email addresses', sub: 'Mask emails across Providers, Accounts, and Usage until clicked', keywords: 'privacy hide mask email stream' },
+  { tab: 'appearance', key: 'sidebarGlass', section: 'Sidebar translucency', title: 'Sidebar glass effect', sub: 'Windows Acrylic / Mica frosted translucency and tint opacity', keywords: 'acrylic mica glass blur tint wallpaper' },
+  { tab: 'appearance', key: 'backgroundPreset', section: 'Background', title: 'Workspace background & presets', sub: 'Atmospheric presets, placement, intensity, or custom image upload', keywords: 'wallpaper theme nebula image upload custom' },
+  // Chat
+  { tab: 'chat', key: 'sendKey', section: 'Composer', title: 'Send shortcut', sub: 'Choose Enter or Ctrl+Enter to submit messages', keywords: 'enter ctrl shift submit newline composer' },
+  { tab: 'chat', key: 'showContextRing', section: 'Composer', title: 'Context window meter', sub: 'Display the live token usage ring inside the composer', keywords: 'tokens budget context ring usage' },
+  { tab: 'chat', key: 'expandWorkByDefault', section: 'Messages & timeline', title: 'Expand activity log by default', sub: 'Keep completed Worked timelines expanded instead of collapsed', keywords: 'thinking timeline tools work log expand collapse' },
+  { tab: 'chat', key: 'showMessageMeta', section: 'Messages & timeline', title: 'Show response metadata', sub: 'Model badge, input/output tokens, speed, and cost under replies', keywords: 'tokens cost speed model footer' },
+  { tab: 'chat', key: 'showTimestamps', section: 'Messages & timeline', title: 'Show timestamps', sub: 'Show relative times on sidebar threads and message clock times', keywords: 'time clock date relative' },
+  // Diffs & Git
+  { tab: 'diffs', key: 'autoCheckpoints', section: 'Checkpoints & worktrees', title: 'Auto-capture Git checkpoints', sub: 'Save a non-intrusive hidden Git checkpoint after every completed turn', keywords: 'rollback snapshot git restore' },
+  { tab: 'diffs', key: 'defaultWorktree', section: 'Checkpoints & worktrees', title: 'Default to Git worktree', sub: 'Pre-enable isolated Git worktree creation for new threads', keywords: 'branch worktree isolated git' },
+  { tab: 'diffs', key: 'autoOpenDiffOnFinish', section: 'Changes viewer', title: 'Auto-open Changes on finish', sub: 'Open the Changes drawer automatically when a run finishes in a Git repo', keywords: 'diff drawer auto open changes' },
+  { tab: 'diffs', key: 'diffWrapLines', section: 'Changes viewer', title: 'Wrap long diff lines', sub: 'Soft-wrap wide lines inside the unified diff viewer', keywords: 'word wrap horizontal scroll diff' },
+  // Terminal
+  { tab: 'terminal', key: 'terminalDefaultShell', section: 'Shell & appearance', title: 'Default shell', sub: 'Preferred local shell for new terminal tabs', keywords: 'powershell cmd pwsh bash wsl shell' },
+  { tab: 'terminal', key: 'terminalFontSize', section: 'Shell & appearance', title: 'Terminal font size', sub: 'Monospace text size inside the integrated terminal', keywords: 'xterm font size mono' },
+  { tab: 'terminal', key: 'terminalCursorStyle', section: 'Shell & appearance', title: 'Cursor style', sub: 'Bar, block, or underline cursor in the integrated terminal', keywords: 'cursor bar block underline' },
+  { tab: 'terminal', key: 'terminalCursorBlink', section: 'Shell & appearance', title: 'Cursor blink', sub: 'Animate the integrated terminal cursor', keywords: 'blink cursor' },
+  { tab: 'terminal', key: 'terminalScrollback', section: 'Shell & appearance', title: 'Scrollback buffer', sub: 'Maximum lines retained in terminal history', keywords: 'history lines buffer scrollback' },
+  // Keybindings
+  { tab: 'shortcuts', key: 'keybindings', section: 'Keyboard', title: 'Keyboard shortcuts', sub: 'Command palette, terminal toggle, navigation, and settings shortcuts', keywords: 'hotkeys ctrl k keys shortcuts' },
+  // Providers
+  { tab: 'providers', key: 'providersList', section: 'Providers', title: 'AI Providers & Models', sub: 'Connect subscriptions, OAuth accounts, CLI harnesses, or API keys', keywords: 'claude openai gemini codex antigravity openrouter ollama api key oauth login' },
+  // Defaults & safety
+  { tab: 'agents', key: 'defaultProviderId', section: 'New thread defaults', title: 'Default provider & model', sub: 'Provider, model, and reasoning effort used for new threads', keywords: 'model provider effort default' },
+  { tab: 'agents', key: 'defaultPermissionMode', section: 'Permissions', title: 'Default permission mode', sub: 'Supervised, Auto-accept edits, or Full access for new threads', keywords: 'supervised auto-accept full access safety approval' },
+  { tab: 'agents', key: 'customInstructions', section: 'Custom instructions', title: 'Global agent instructions', sub: 'Persistent system instructions applied to every agent turn across providers', keywords: 'system prompt instructions rules persona' },
+  // Projects
+  { tab: 'projects', key: 'projectsList', section: 'Projects', title: 'Configured projects', sub: 'Manage workspace folders, icons, and quick actions', keywords: 'folders repositories workspace add edit remove' },
+  // SSH & remote
+  { tab: 'connections', key: 'enableSshTools', section: 'Agent remote access', title: 'Enable SSH tools for agents', sub: 'Allow AI agents to access saved SSH servers via built-in MCP tools', keywords: 'ssh vps mcp remote servers' },
+  { tab: 'connections', key: 'sshDefaultTimeoutSecs', section: 'Agent remote access', title: 'Default SSH timeout', sub: 'Maximum execution time for SSH commands when not specified', keywords: 'ssh timeout seconds command' },
+  // Maintenance
+  { tab: 'maintenance', key: 'exportSettings', section: 'Backup & portability', title: 'Export / Import settings JSON', sub: 'Back up or transfer your Star Code settings across machines', keywords: 'backup json export import' },
+  { tab: 'maintenance', key: 'resetAll', section: 'Workspace state', title: 'Reset UI layout or restore all defaults', sub: 'Reset collapsed sidebar groups, drawer sizes, or restore defaults', keywords: 'reset restore clear cache defaults' },
+  // About
+  { tab: 'about', key: 'aboutInfo', section: 'About', title: 'About Star Code', sub: 'Host details, daemon connection, and workspace counts', keywords: 'version host os daemon' },
 ]
 
 export function providerStatus(p) {
@@ -93,50 +243,133 @@ function authMeta(kind) {
   return null
 }
 
+function tabLabel(id) {
+  return TABS.find((t) => t.id === id)?.label || 'Settings'
+}
+
 export function mountSettings() {
   let modal = null
   let shell = null
   let body = null
-  let topTitle = null
+  let crumbCur = null
+  let restoreBtn = null
+  let searchInput = null
   let nav = { stack: [], index: -1 }
   let navFilter = ''
-  // Provider editor state: null | { id?, kind, name, baseUrl, apiKey, command, args, models: ModelDescriptor[], modelsText, fetched: ModelDescriptor[]|null, selected: Set, test: {ok, detail}|null, busy }
   let editor = null
+  let availableShells = [
+    { id: 'powershell', label: 'PowerShell' },
+    { id: 'cmd', label: 'Command Prompt' },
+  ]
+  let customInstructionsDraft = null
+  let customInstructionsDirty = false
+  let pendingHighlightKey = null
   const authBusy = new Set()
   const prevAuthState = new Map()
   const expandedAccounts = new Set()
 
+  function loadShells() {
+    api.terminalShells().then((list) => {
+      if (Array.isArray(list) && list.length) {
+        availableShells = list
+        if (modal && state.ui.settingsTab === 'terminal') renderBody()
+      }
+    }).catch(() => {})
+  }
+
   function open(tab) {
     if (modal) { go(tab); return }
+    navFilter = ''
+    customInstructionsDraft = null
+    customInstructionsDirty = false
+    loadShells()
+
     shell = el(`<div class="settings">
       <aside class="set-nav">
-        <label class="set-search">${icon('search')}<input type="search" placeholder="Search settings" aria-label="Search settings" /></label>
-        <div data-nav></div>
+        <label class="set-search">
+          ${icon('search')}
+          <input type="search" placeholder="Search" aria-label="Search settings" autocomplete="off" spellcheck="false" />
+          <kbd class="set-search-kbd" aria-hidden="true">/</kbd>
+        </label>
+        <div class="set-nav-scroll" data-nav></div>
+        <div class="set-nav-foot">
+          <img class="set-nav-mark" src="/assets/starsides.svg" alt="" width="18" height="18" />
+          <span class="truncate">${esc(state.host?.hostname || 'Star Code')}</span>
+          <span class="set-conn-dot ${state.connection === 'online' ? 'ok' : ''}" title="${state.connection === 'online' ? 'Daemon connected' : 'Offline'}"></span>
+        </div>
       </aside>
       <section class="set-pane">
         <div class="set-top">
-          <div class="capsule" role="group" aria-label="Settings history">
-            <button type="button" data-hist="-1" aria-label="Back">${icon('chevron-left')}</button>
-            <span class="sep"></span>
-            <button type="button" data-hist="1" aria-label="Forward">${icon('chevron-right')}</button>
+          <div class="set-top-left">
+            <div class="capsule" role="group" aria-label="Settings history">
+              <button type="button" data-hist="-1" aria-label="Back">${icon('chevron-left')}</button>
+              <span class="sep"></span>
+              <button type="button" data-hist="1" aria-label="Forward">${icon('chevron-right')}</button>
+            </div>
+            <div class="set-crumb" aria-label="Breadcrumb">
+              <span class="set-crumb-root">Settings</span>
+              <span class="set-crumb-sep">/</span>
+              <span class="set-crumb-cur" data-crumb-cur></span>
+            </div>
           </div>
-          <div class="set-top-title"></div>
-          <button type="button" class="close-orb" data-close aria-label="Close settings">${icon('x')}</button>
+          <div class="set-top-right">
+            <button type="button" class="btn sm btn-ghost set-restore-btn hidden" data-restore-tab title="Restore default values for this section">${icon('refresh', 'ti-xs')}<span>Restore defaults</span></button>
+            <button type="button" class="close-orb" data-close aria-label="Close settings">${icon('x')}</button>
+          </div>
         </div>
         <div class="set-body"></div>
       </section>
     </div>`)
+
     body = shell.querySelector('.set-body')
-    topTitle = shell.querySelector('.set-top-title')
+    crumbCur = shell.querySelector('[data-crumb-cur]')
+    restoreBtn = shell.querySelector('[data-restore-tab]')
+    searchInput = shell.querySelector('.set-search input')
     nav = { stack: [], index: -1 }
+
     shell.querySelector('[data-close]').addEventListener('click', () => setUI({ settings: false }))
     shell.querySelectorAll('[data-hist]').forEach((b) => b.addEventListener('click', () => step(Number(b.dataset.hist))))
-    const search = shell.querySelector('.set-search input')
-    search.addEventListener('input', () => { navFilter = search.value.trim().toLowerCase(); renderNav() })
+    restoreBtn.addEventListener('click', () => restoreCurrentTabDefaults())
+
+    searchInput.addEventListener('input', () => {
+      navFilter = searchInput.value.trim().toLowerCase()
+      renderAll()
+    })
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && searchInput.value) {
+        e.preventDefault()
+        e.stopPropagation()
+        searchInput.value = ''
+        navFilter = ''
+        renderAll()
+      } else if (e.key === 'Enter' && navFilter) {
+        const firstHit = body.querySelector('[data-search-jump]')
+        if (firstHit) { e.preventDefault(); firstHit.click() }
+      }
+    })
+
+    shell.addEventListener('keydown', (e) => {
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const tag = document.activeElement?.tagName
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && !document.activeElement?.isContentEditable) {
+          e.preventDefault()
+          searchInput.focus()
+          searchInput.select()
+        }
+      }
+    })
+
     shell.querySelector('[data-nav]').addEventListener('click', (e) => {
       const b = e.target.closest('[data-tab]')
-      if (b) go(b.dataset.tab)
+      if (b) {
+        if (navFilter) {
+          navFilter = ''
+          searchInput.value = ''
+        }
+        go(b.dataset.tab)
+      }
     })
+
     body.addEventListener('click', onBodyClick)
     body.addEventListener('input', onBodyInput)
     body.addEventListener('change', onBodyChange)
@@ -144,11 +377,15 @@ export function mountSettings() {
     body.addEventListener('dragleave', onBodyDragLeave)
     body.addEventListener('drop', onBodyDrop)
     body.addEventListener('submit', (e) => e.preventDefault())
+
     modal = openModal(shell, {
       label: 'Settings',
       onClose: () => {
         modal = null
         editor = null
+        navFilter = ''
+        customInstructionsDraft = null
+        customInstructionsDirty = false
         if (state.ui.settings) setUI({ settings: false })
       },
     })
@@ -160,7 +397,7 @@ export function mountSettings() {
   }
 
   function go(tab, animateBack = false) {
-    const t = TABS.some((x) => x.id === tab) ? tab : 'providers'
+    const t = TABS.some((x) => x.id === tab) ? tab : 'general'
     if (nav.stack[nav.index] !== t) {
       nav.stack = nav.stack.slice(0, nav.index + 1)
       nav.stack.push(t)
@@ -178,6 +415,16 @@ export function mountSettings() {
     renderAll(dir < 0)
   }
 
+  function matchingEntries(q) {
+    if (!q) return []
+    const tokens = q.split(/\s+/).filter(Boolean)
+    return SETTINGS_INDEX.filter((item) => {
+      const tab = TABS.find((t) => t.id === item.tab)
+      const hay = `${item.title} ${item.sub} ${item.section} ${item.keywords || ''} ${tab?.label || ''}`.toLowerCase()
+      return tokens.every((tok) => hay.includes(tok))
+    })
+  }
+
   function renderAll(back = false) {
     renderNav()
     renderBody(back)
@@ -186,34 +433,87 @@ export function mountSettings() {
   function renderNav() {
     if (!shell) return
     const box = shell.querySelector('[data-nav]')
+    const hits = navFilter ? matchingEntries(navFilter) : []
+    const hitCounts = new Map()
+    for (const h of hits) hitCounts.set(h.tab, (hitCounts.get(h.tab) || 0) + 1)
+
     let html = ''
     let group = null
+    let rendered = 0
     for (const t of TABS) {
-      if (navFilter && !t.label.toLowerCase().includes(navFilter) && !t.id.includes(navFilter)) continue
-      if (t.group !== group) { group = t.group; html += `<div class="set-group-label">${esc(group)}</div>` }
-      html += `<button type="button" class="set-nav-item${state.ui.settingsTab === t.id ? ' active' : ''}" data-tab="${t.id}">
-        <span class="set-badge ${t.badge}">${icon(t.icon)}</span><span class="truncate">${esc(t.label)}</span></button>`
+      const labelMatch = !navFilter || t.label.toLowerCase().includes(navFilter) || t.id.includes(navFilter)
+      const count = hitCounts.get(t.id) || 0
+      if (navFilter && !labelMatch && !count) continue
+      if (t.group !== group) {
+        group = t.group
+        if (group === '__foot__') {
+          html += `<div class="set-nav-sep" role="separator"></div>`
+        } else if (group) {
+          html += `<div class="set-group-label">${esc(group)}</div>`
+        }
+      }
+      const isActive = !navFilter && state.ui.settingsTab === t.id
+      html += `<button type="button" class="set-nav-item${isActive ? ' active' : ''}" data-tab="${t.id}">
+        <span class="set-nav-ic">${icon(t.icon)}</span>
+        <span class="truncate grow">${esc(t.label)}</span>
+        ${navFilter && count ? `<span class="set-nav-count num">${count}</span>` : ''}
+      </button>`
+      rendered++
     }
-    box.innerHTML = html || `<div class="set-group-label">No matches</div>`
+    box.innerHTML = rendered ? html : `<div class="set-group-label">No matches</div>`
+
     const [b, f] = shell.querySelectorAll('[data-hist]')
     b.disabled = nav.index <= 0
     f.disabled = nav.index >= nav.stack.length - 1
+    const footMark = shell.querySelector('.set-nav-foot')
+    if (footMark) {
+      footMark.querySelector('span.truncate').textContent = state.host?.hostname || 'Star Code'
+      const dot = footMark.querySelector('.set-conn-dot')
+      if (dot) dot.className = `set-conn-dot ${state.connection === 'online' ? 'ok' : ''}`
+    }
   }
 
   function renderBody(back = false) {
     if (!shell) return
     const tab = state.ui.settingsTab
-    topTitle.textContent = TABS.find((t) => t.id === tab)?.label || 'Settings'
+    if (navFilter) {
+      crumbCur.textContent = 'Search'
+      restoreBtn.classList.add('hidden')
+      body.dataset.tab = '__search__'
+      body.innerHTML = searchResultsHtml(navFilter)
+      body.scrollTop = 0
+      return
+    }
+
+    crumbCur.textContent = tabLabel(tab)
+    const canRestore = Object.hasOwn(TAB_DEFAULTS, tab) && !!state.settings
+    restoreBtn.classList.toggle('hidden', !canRestore)
+    if (restoreBtn.dataset.armed) {
+      delete restoreBtn.dataset.armed
+      restoreBtn.classList.remove('is-armed')
+      restoreBtn.innerHTML = `${icon('refresh', 'ti-xs')}<span>Restore defaults</span>`
+    }
+
     const scroll = body.scrollTop
     const keep = body.dataset.tab === tab
     body.dataset.tab = tab
-    if (tab === 'providers') body.innerHTML = providersHtml()
+
+    if (tab === 'general') body.innerHTML = generalHtml()
     else if (tab === 'appearance') body.innerHTML = appearanceHtml()
-    else if (tab === 'general') body.innerHTML = generalHtml()
+    else if (tab === 'chat') body.innerHTML = chatHtml()
+    else if (tab === 'diffs') body.innerHTML = diffsHtml()
+    else if (tab === 'terminal') body.innerHTML = terminalHtml()
     else if (tab === 'shortcuts') body.innerHTML = shortcutsHtml()
+    else if (tab === 'providers') body.innerHTML = providersHtml()
+    else if (tab === 'agents') body.innerHTML = agentsHtml()
+    else if (tab === 'projects') body.innerHTML = projectsHtml()
+    else if (tab === 'connections') body.innerHTML = connectionsHtml()
+    else if (tab === 'maintenance') body.innerHTML = maintenanceHtml()
     else body.innerHTML = aboutHtml()
-    if (keep) body.scrollTop = scroll
-    else {
+
+    if (keep) {
+      body.scrollTop = scroll
+    } else {
       body.scrollTop = 0
       body.classList.remove('back')
       body.style.animation = 'none'
@@ -221,9 +521,616 @@ export function mountSettings() {
       body.style.animation = ''
       body.classList.toggle('back', back)
     }
+
+    if (pendingHighlightKey) {
+      const k = pendingHighlightKey
+      pendingHighlightKey = null
+      requestAnimationFrame(() => {
+        const target = body.querySelector(`[data-setting-key="${CSS.escape(k)}"]`)
+        if (target) {
+          target.scrollIntoView({ block: 'center', behavior: 'smooth' })
+          target.classList.remove('is-flash')
+          void target.offsetWidth
+          target.classList.add('is-flash')
+        }
+      })
+    }
   }
 
-  // ═════════ Providers & Models ═════════
+  function restoreCurrentTabDefaults() {
+    const tab = state.ui.settingsTab
+    const fn = TAB_DEFAULTS[tab]
+    if (!fn || !state.settings) return
+    if (!armed(restoreBtn, `${icon('refresh', 'ti-xs')}<span>Confirm restore</span>`)) return
+    const patch = fn()
+    if (tab === 'appearance') {
+      setSidebarGlass({ mode: 'acrylic', tone: 'black', tint: 80 })
+    }
+    if (tab === 'general') {
+      setConfirmDeleteThread(true)
+    }
+    if (tab === 'agents') {
+      customInstructionsDraft = ''
+      customInstructionsDirty = false
+    }
+    saveSettings(patch).then(() => {
+      toast(`Restored default ${tabLabel(tab)} settings`, 'ok')
+      renderBody()
+    })
+  }
+
+  // ═════════ Search Results ═════════
+  function searchResultsHtml(q) {
+    const hits = matchingEntries(q)
+    if (!hits.length) {
+      return `<div class="set-search-empty">
+        ${icon('search')}
+        <div class="set-row-title">No settings match “${esc(q)}”</div>
+        <div class="set-row-sub">Try searching for notifications, sidebar, worktree, terminal, providers, or privacy.</div>
+      </div>`
+    }
+    const grouped = new Map()
+    for (const h of hits) {
+      if (!grouped.has(h.tab)) grouped.set(h.tab, [])
+      grouped.get(h.tab).push(h)
+    }
+    let html = `<p class="set-desc" style="margin-top:6px">${hits.length} matching setting${hits.length === 1 ? '' : 's'} — click any item to jump right to it.</p>`
+    for (const [tid, items] of grouped) {
+      const meta = TABS.find((t) => t.id === tid)
+      html += `<h2 class="set-h">${meta ? icon(meta.icon, 'ti-sm') : ''}<span>${esc(meta?.label || tid)}</span></h2>
+        <div class="set-card">
+          ${items.map((it) => `
+            <button type="button" class="set-row set-search-hit" data-search-jump="${esc(it.tab)}" data-jump-key="${esc(it.key)}">
+              <div class="grow">
+                <div class="set-row-title">${esc(it.title)}<span class="set-hit-sec">${esc(it.section)}</span></div>
+                <div class="set-row-sub">${esc(it.sub)}</div>
+              </div>
+              <span class="set-row-ctl">${icon('chevron-right', 'ti-sm')}</span>
+            </button>`).join('')}
+        </div>`
+    }
+    return html
+  }
+
+  // ═════════ 1. General ═════════
+  function generalHtml() {
+    const s = state.settings
+    if (!s) return `<p class="set-desc" style="margin-top:12px">Settings are unavailable while offline.</p>`
+
+    const visibleNav = Array.isArray(s.sidebarNavItems) ? s.sidebarNavItems : ALL_SIDEBAR_NAV_IDS
+    const navOnCount = HUB_ITEMS.filter((it) => visibleNav.includes(it.id)).length
+    const orderOpt = PROJECT_ORDER_OPTIONS.find((o) => o.value === s.projectOrder) || PROJECT_ORDER_OPTIONS[0]
+    const notifPerm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
+    const desktopSub = notifPerm === 'denied'
+      ? 'Notifications are blocked by your OS/browser — enable them in system settings first.'
+      : 'System alerts when a thread finishes, fails, or needs approval while Star Code is unfocused.'
+
+    return `
+      <h2 class="set-h">Notifications</h2>
+      <div class="set-card">
+        <div class="set-row" data-setting-key="desktopNotifications">
+          <div class="grow">
+            <div class="set-row-title">Desktop notifications</div>
+            <div class="set-row-sub">${esc(desktopSub)}</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${!!s.desktopNotifications}" data-g="desktopNotifications" aria-label="Desktop notifications" ${notifPerm === 'unsupported' ? 'disabled' : ''}></button>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="inAppNotifications">
+          <div class="grow">
+            <div class="set-row-title">In-app notifications</div>
+            <div class="set-row-sub">Show a toast when another thread finishes, fails, or needs approval while Star Code has focus.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${s.inAppNotifications !== false}" data-g="inAppNotifications" aria-label="In-app notifications"></button>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="set-h">Sidebar</h2>
+      <div class="set-card">
+        <div class="set-row" data-setting-key="sidebarNavItems">
+          <div class="grow">
+            <div class="set-row-title">Navigation entries</div>
+            <div class="set-row-sub">Choose which workspace links appear in the sidebar. Settings always stays visible.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="dropdown-btn sm-dd" data-g="sidebarNavItems" aria-haspopup="menu" aria-expanded="false">
+              <span class="label">${navOnCount} of ${HUB_ITEMS.length} on</span>${icon('chevron-down')}
+            </button>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="projectOrder">
+          <div class="grow">
+            <div class="set-row-title">Project order</div>
+            <div class="set-row-sub">Order of projects in the sidebar and command palette.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="dropdown-btn sm-dd" data-g="projectOrder">
+              <span class="label">${esc(orderOpt.label)}</span>${icon('chevron-down')}
+            </button>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="workingSection">
+          <div class="grow">
+            <div class="set-row-title">Working section</div>
+            <div class="set-row-sub">Fold running and approval-waiting threads into a Working section at the top of the sidebar.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${s.workingSection !== false}" data-g="workingSection" aria-label="Working section"></button>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="showSettledSection">
+          <div class="grow">
+            <div class="set-row-title">Settled section</div>
+            <div class="set-row-sub">Show the collapsible Settled archive drawer at the bottom of the sidebar.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${s.showSettledSection !== false}" data-g="showSettledSection" aria-label="Settled section"></button>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="showHostTelemetry">
+          <div class="grow">
+            <div class="set-row-title">Show host telemetry</div>
+            <div class="set-row-sub">Display live CPU, memory, and disk meters in the top-right workspace info card.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${s.showHostTelemetry !== false}" data-g="showHostTelemetry" aria-label="Show host telemetry"></button>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="set-h">Confirmations</h2>
+      <div class="set-card">
+        <div class="set-row" data-setting-key="confirmSettleThread">
+          <div class="grow">
+            <div class="set-row-title">Archive confirmation</div>
+            <div class="set-row-sub">Require a second click on the inline settle action before a thread is settled.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${!!s.confirmSettleThread}" data-g="confirmSettleThread" aria-label="Archive confirmation"></button>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="confirmDeleteThread">
+          <div class="grow">
+            <div class="set-row-title">Delete confirmation</div>
+            <div class="set-row-sub">Ask before permanently deleting a thread and its chat history.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${s.confirmDeleteThread !== false}" data-g="confirmDeleteThread" aria-label="Delete confirmation"></button>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="confirmDeleteProject">
+          <div class="grow">
+            <div class="set-row-title">Remove project confirmation</div>
+            <div class="set-row-sub">Require a second click before removing a project from the sidebar.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${s.confirmDeleteProject !== false}" data-g="confirmDeleteProject" aria-label="Remove project confirmation"></button>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="confirmCloseTerminal">
+          <div class="grow">
+            <div class="set-row-title">Terminal close confirmation</div>
+            <div class="set-row-sub">Ask before closing an active terminal tab and stopping its running shell.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${!!s.confirmCloseTerminal}" data-g="confirmCloseTerminal" aria-label="Terminal close confirmation"></button>
+          </div>
+        </div>
+      </div>`
+  }
+
+  // ═════════ 2. Appearance & Backgrounds ═════════
+  let uploadingBg = false
+
+  function appearanceHtml() {
+    const s = state.settings
+    if (!s) return `<p class="set-desc" style="margin-top:12px">Settings are unavailable while offline.</p>`
+    const activePreset = s.backgroundPreset || 'none'
+    const placement = s.backgroundPlacement || 'sidebar-header'
+    const opacity = Number.isFinite(s.backgroundOpacity) ? s.backgroundOpacity : 85
+    const chatFontSize = Number.isFinite(s.chatFontSize) ? s.chatFontSize : 15
+    const customUrl = customBgUrl(s)
+
+    const swatchCard = (id, name, bgStyle, bgSize = '') => {
+      const sel = activePreset === id
+      const styleAttr = id === 'none'
+        ? 'background:#0b0b0b'
+        : `background-image:${bgStyle};${bgSize ? `background-size:${bgSize};` : 'background-size:cover;'}background-position:center;`
+      return `<button type="button" class="bg-swatch${sel ? ' active' : ''}" data-bg-preset="${esc(id)}" aria-pressed="${sel}">
+        <span class="bg-thumb" style="${esc(styleAttr)}">
+          <img class="bg-thumb-mark" src="/assets/starsides.svg" alt="" />
+          ${sel ? `<span class="bg-check">${icon('check', 'ti-xs')}</span>` : ''}
+        </span>
+        <span class="bg-name truncate">${esc(name)}</span>
+      </button>`
+    }
+
+    const customTile = customUrl
+      ? swatchCard('custom', 'Custom image', `url('${customUrl}')`, 'cover')
+      : ''
+    const glass = getSidebarGlass()
+
+    return `
+      <h2 class="set-h">Typography &amp; density</h2>
+      <div class="set-card">
+        <div class="set-row" data-setting-key="chatFontSize">
+          <div class="grow">
+            <div class="set-row-title">Chat text size</div>
+            <div class="set-row-sub">Scale conversation prose and prompt bubbles</div>
+          </div>
+          <div class="set-row-ctl bg-slider-ctl">
+            <input type="range" class="bg-slider" data-chat-font min="13" max="18" step="1" value="${chatFontSize}" aria-label="Chat text size" />
+            <span class="bg-slider-val num" data-chat-font-val>${chatFontSize}px</span>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="compactDensity">
+          <div class="grow">
+            <div class="set-row-title">Interface density</div>
+            <div class="set-row-sub">Tighter sidebar rows and chat spacing to fit more on screen</div>
+          </div>
+          <div class="set-row-ctl">
+            <div class="seg" role="group" aria-label="Interface density">
+              <button type="button" data-g="density" data-v="comfortable" aria-pressed="${!s.compactDensity}">Comfortable</button>
+              <button type="button" data-g="density" data-v="compact" aria-pressed="${!!s.compactDensity}">Compact</button>
+            </div>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="reducedMotion">
+          <div class="grow">
+            <div class="set-row-title">Reduced motion</div>
+            <div class="set-row-sub">Turn off transitions, animations, and shimmer</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${!!s.reducedMotion}" data-g="reducedMotion" aria-label="Reduced motion"></button>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="set-h">Privacy</h2>
+      <div class="set-card">
+        <div class="set-row" data-setting-key="blurEmails">
+          <div class="grow">
+            <div class="set-row-title">Blur email addresses by default</div>
+            <div class="set-row-sub">Mask account emails across Providers, Accounts, and Usage — click any email to toggle</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${s.blurEmails !== false}" data-g="blurEmails" aria-label="Blur email addresses by default"></button>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="set-h">Sidebar translucency</h2>
+      <p class="set-desc">Let your desktop wallpaper softly shine through the sidebar with native Windows frosted glass while keeping the workspace crisp.</p>
+      <div class="set-card" data-setting-key="sidebarGlass">
+        <div class="set-row">
+          <div class="grow"><div class="set-row-title">Glass effect</div><div class="set-row-sub">Acrylic blurs behind the window; Mica tints with your wallpaper</div></div>
+          <div class="set-row-ctl">
+            <div class="seg" role="group" aria-label="Sidebar glass effect">
+              ${SIDEBAR_GLASS_MODES.map((m) => `<button type="button" data-glass-mode="${m.id}" aria-pressed="${glass.mode === m.id}">${esc(m.label)}</button>`).join('')}
+            </div>
+          </div>
+        </div>
+        ${glass.mode !== 'solid' ? `
+          <div class="set-row">
+            <div class="grow"><div class="set-row-title">Glass tint</div><div class="set-row-sub">Smoked black, dark charcoal, or graphite</div></div>
+            <div class="set-row-ctl">
+              <div class="seg" role="group" aria-label="Sidebar glass tint">
+                ${SIDEBAR_GLASS_TONES.map((t) => `<button type="button" data-glass-tone="${t.id}" aria-pressed="${glass.tone === t.id}">${esc(t.label)}</button>`).join('')}
+              </div>
+            </div>
+          </div>
+          <div class="set-row">
+            <div class="grow"><div class="set-row-title">Tint opacity</div><div class="set-row-sub">Lower lets more background through; higher makes it darker</div></div>
+            <div class="set-row-ctl bg-slider-ctl">
+              <input type="range" class="bg-slider" data-glass-tint min="25" max="94" step="1" value="${glass.tint}" aria-label="Sidebar tint opacity" />
+              <span class="bg-slider-val num" data-glass-tint-val>${glass.tint}%</span>
+            </div>
+          </div>` : ''}
+      </div>
+
+      <h2 class="set-h">Background</h2>
+      <p class="set-desc">Add a subtle atmospheric backdrop to the sidebar header, the full sidebar, or across the whole app—or upload your own image.</p>
+      <div class="set-card" data-setting-key="backgroundPreset">
+        <div class="set-row">
+          <div class="grow"><div class="set-row-title">Placement</div><div class="set-row-sub">Where the background appears</div></div>
+          <div class="set-row-ctl">
+            <div class="seg" role="group" aria-label="Background placement">
+              ${BACKGROUND_PLACEMENTS.map((p) => `<button type="button" data-bg-place="${p.id}" aria-pressed="${placement === p.id}">${esc(p.label)}</button>`).join('')}
+            </div>
+          </div>
+        </div>
+        <div class="set-row">
+          <div class="grow"><div class="set-row-title">Intensity</div><div class="set-row-sub">Keep text crisp over brighter wallpapers</div></div>
+          <div class="set-row-ctl bg-slider-ctl">
+            <input type="range" class="bg-slider" data-bg-opacity min="15" max="100" step="1" value="${opacity}" aria-label="Background intensity" />
+            <span class="bg-slider-val num" data-bg-opacity-val>${opacity}%</span>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="set-h">Upload your own</h2>
+      <div class="set-card">
+        <div class="bg-upload" data-bg-drop>
+          <input type="file" class="sr-only" id="bg-file-input" data-bg-file accept="image/png,image/jpeg,image/webp,image/gif,image/avif" />
+          ${customUrl ? `<span class="bg-upload-thumb" style="background-image:url('${esc(customUrl)}')"></span>` : `<span class="bg-upload-icon">${icon('palette')}</span>`}
+          <div class="grow">
+            <div class="set-row-title">${uploadingBg ? 'Uploading background…' : customUrl ? 'Custom image saved' : 'Drop an image here or browse'}</div>
+            <div class="set-row-sub">PNG, JPEG, WebP, GIF, or AVIF up to 16 MB</div>
+          </div>
+          <div class="set-row-ctl">
+            ${customUrl ? `<button type="button" class="btn sm btn-danger" data-bg-remove ${uploadingBg ? 'disabled' : ''}>${icon('trash')}Remove</button>` : ''}
+            <label for="bg-file-input" class="btn sm btn-light${uploadingBg ? ' disabled' : ''}">${icon('plus')}${customUrl ? 'Replace' : 'Choose image'}</label>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="set-h">Presets</h2>
+      <div class="bg-grid">
+        ${customTile}
+        ${BACKGROUND_PRESETS.map((p) => swatchCard(p.id, p.name, p.css, p.size || '100% 100%')).join('')}
+      </div>`
+  }
+
+  async function handleBackgroundUpload(file) {
+    if (!file || uploadingBg) return
+    if (file.size > 16 * 1024 * 1024) {
+      toast('Image must be 16 MB or smaller', 'error')
+      return
+    }
+    uploadingBg = true
+    renderBody()
+    try {
+      const saved = await api.uploadBackground(file)
+      if (saved) {
+        state.settings = saved
+        applyAppearance(saved)
+      }
+      toast('Custom background applied', 'ok')
+    } catch (err) {
+      toast(`Upload failed: ${err.message}`, 'error')
+    } finally {
+      uploadingBg = false
+      renderBody()
+    }
+  }
+
+  // ═════════ 3. Chat ═════════
+  function chatHtml() {
+    const s = state.settings
+    if (!s) return `<p class="set-desc" style="margin-top:12px">Settings are unavailable while offline.</p>`
+    const sendKey = s.sendKey === 'mod-enter' ? 'mod-enter' : 'enter'
+    return `
+      <h2 class="set-h">Composer</h2>
+      <div class="set-card">
+        <div class="set-row" data-setting-key="sendKey">
+          <div class="grow">
+            <div class="set-row-title">Send message shortcut</div>
+            <div class="set-row-sub">${sendKey === 'mod-enter' ? 'Press Ctrl+Enter to send; Enter inserts a new line.' : 'Press Enter to send; Shift+Enter inserts a new line.'}</div>
+          </div>
+          <div class="set-row-ctl">
+            <div class="seg" role="group" aria-label="Send message shortcut">
+              <button type="button" data-g="sendKey" data-v="enter" aria-pressed="${sendKey === 'enter'}">Enter</button>
+              <button type="button" data-g="sendKey" data-v="mod-enter" aria-pressed="${sendKey === 'mod-enter'}">Ctrl+Enter</button>
+            </div>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="showContextRing">
+          <div class="grow">
+            <div class="set-row-title">Context window meter</div>
+            <div class="set-row-sub">Show the live token budget ring and hover breakdown inside the composer bar.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${s.showContextRing !== false}" data-g="showContextRing" aria-label="Context window meter"></button>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="set-h">Messages &amp; timeline</h2>
+      <div class="set-card">
+        <div class="set-row" data-setting-key="expandWorkByDefault">
+          <div class="grow">
+            <div class="set-row-title">Expand activity log by default</div>
+            <div class="set-row-sub">Keep completed “Worked for …” tool &amp; thinking timelines expanded instead of collapsing.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${!!s.expandWorkByDefault}" data-g="expandWorkByDefault" aria-label="Expand activity log by default"></button>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="showMessageMeta">
+          <div class="grow">
+            <div class="set-row-title">Show response metadata</div>
+            <div class="set-row-sub">Display model tag, token usage, throughput (tok/s), and estimated cost below replies.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${s.showMessageMeta !== false}" data-g="showMessageMeta" aria-label="Show response metadata"></button>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="showTimestamps">
+          <div class="grow">
+            <div class="set-row-title">Show timestamps</div>
+            <div class="set-row-sub">Display relative times on sidebar thread rows and clock timestamps on messages.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${s.showTimestamps !== false}" data-g="showTimestamps" aria-label="Show timestamps"></button>
+          </div>
+        </div>
+      </div>`
+  }
+
+  // ═════════ 4. Diffs & Git ═════════
+  function diffsHtml() {
+    const s = state.settings
+    if (!s) return `<p class="set-desc" style="margin-top:12px">Settings are unavailable while offline.</p>`
+    return `
+      <h2 class="set-h">Checkpoints &amp; worktrees</h2>
+      <p class="set-desc">Control how Star Code snapshots changes and isolates Git branches across runs.</p>
+      <div class="set-card">
+        <div class="set-row" data-setting-key="autoCheckpoints">
+          <div class="grow">
+            <div class="set-row-title">Auto-capture Git checkpoints</div>
+            <div class="set-row-sub">Automatically save a hidden Git ref checkpoint after each completed agent turn so you can roll back safely.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${s.autoCheckpoints !== false}" data-g="autoCheckpoints" aria-label="Auto-capture Git checkpoints"></button>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="defaultWorktree">
+          <div class="grow">
+            <div class="set-row-title">Default to Git worktree</div>
+            <div class="set-row-sub">Pre-select isolated Git worktree creation when starting a new thread (still toggleable per thread).</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${!!s.defaultWorktree}" data-g="defaultWorktree" aria-label="Default to Git worktree"></button>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="set-h">Changes viewer</h2>
+      <div class="set-card">
+        <div class="set-row" data-setting-key="autoOpenDiffOnFinish">
+          <div class="grow">
+            <div class="set-row-title">Auto-open Changes on finish</div>
+            <div class="set-row-sub">Automatically open the Changes drawer when an agent run finishes in a Git project.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${!!s.autoOpenDiffOnFinish}" data-g="autoOpenDiffOnFinish" aria-label="Auto-open Changes on finish"></button>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="diffWrapLines">
+          <div class="grow">
+            <div class="set-row-title">Wrap long diff lines</div>
+            <div class="set-row-sub">Soft-wrap wide lines inside the unified diff viewer instead of horizontal scrolling.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${!!s.diffWrapLines}" data-g="diffWrapLines" aria-label="Wrap long diff lines"></button>
+          </div>
+        </div>
+      </div>`
+  }
+
+  // ═════════ 5. Terminal ═════════
+  function terminalHtml() {
+    const s = state.settings
+    if (!s) return `<p class="set-desc" style="margin-top:12px">Settings are unavailable while offline.</p>`
+    const shellId = s.terminalDefaultShell || ''
+    const shellLabel = shellId
+      ? (availableShells.find((x) => x.id === shellId)?.label || shellId)
+      : 'Auto (system default)'
+    const fontSize = Number.isFinite(s.terminalFontSize) ? s.terminalFontSize : 13
+    const cursorStyle = s.terminalCursorStyle || 'bar'
+    const scrollback = Number(s.terminalScrollback) || 5000
+    const sbLabel = SCROLLBACK_OPTIONS.find((o) => Number(o.value) === scrollback)?.label || `${scrollback.toLocaleString()} lines`
+
+    return `
+      <h2 class="set-h">Shell &amp; appearance</h2>
+      <p class="set-desc">Applied immediately to all open integrated terminal tabs and new ConPTY / SSH sessions.</p>
+      <div class="set-card">
+        <div class="set-row" data-setting-key="terminalDefaultShell">
+          <div class="grow">
+            <div class="set-row-title">Default shell</div>
+            <div class="set-row-sub">Preferred shell profile when opening a new local terminal tab.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="dropdown-btn sm-dd" data-g="terminalDefaultShell">
+              <span class="label">${esc(shellLabel)}</span>${icon('chevron-down')}
+            </button>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="terminalFontSize">
+          <div class="grow">
+            <div class="set-row-title">Font size</div>
+            <div class="set-row-sub">Monospace font size inside the integrated terminal.</div>
+          </div>
+          <div class="set-row-ctl bg-slider-ctl">
+            <input type="range" class="bg-slider" data-term-font min="11" max="18" step="1" value="${fontSize}" aria-label="Terminal font size" />
+            <span class="bg-slider-val num" data-term-font-val>${fontSize}px</span>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="terminalCursorStyle">
+          <div class="grow">
+            <div class="set-row-title">Cursor style</div>
+            <div class="set-row-sub">Shape of the terminal input cursor.</div>
+          </div>
+          <div class="set-row-ctl">
+            <div class="seg" role="group" aria-label="Terminal cursor style">
+              <button type="button" data-g="terminalCursorStyle" data-v="bar" aria-pressed="${cursorStyle === 'bar'}">Bar</button>
+              <button type="button" data-g="terminalCursorStyle" data-v="block" aria-pressed="${cursorStyle === 'block'}">Block</button>
+              <button type="button" data-g="terminalCursorStyle" data-v="underline" aria-pressed="${cursorStyle === 'underline'}">Underline</button>
+            </div>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="terminalCursorBlink">
+          <div class="grow">
+            <div class="set-row-title">Cursor blink</div>
+            <div class="set-row-sub">Animate the active cursor inside terminal tabs.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${s.terminalCursorBlink !== false}" data-g="terminalCursorBlink" aria-label="Cursor blink"></button>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="terminalScrollback">
+          <div class="grow">
+            <div class="set-row-title">Scrollback buffer</div>
+            <div class="set-row-sub">Maximum lines of output retained per terminal session.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="dropdown-btn sm-dd" data-g="terminalScrollback">
+              <span class="label">${esc(sbLabel)}</span>${icon('chevron-down')}
+            </button>
+          </div>
+        </div>
+      </div>`
+  }
+
+  // ═════════ 6. Keybindings ═════════
+  function shortcutsHtml() {
+    const modEnter = state.settings?.sendKey === 'mod-enter'
+    const groups = [
+      {
+        title: 'Navigation',
+        rows: [
+          ['Command palette', ['Ctrl', 'K']],
+          ['Focus sidebar search', ['Ctrl', 'Shift', 'F']],
+          ['Navigate back', ['Alt', 'Left']],
+          ['Navigate forward', ['Alt', 'Right']],
+          ['Close popover or dialog', ['Esc']],
+        ],
+      },
+      {
+        title: 'Chat & Composer',
+        rows: [
+          ['Send message', modEnter ? ['Ctrl', 'Enter'] : ['Enter']],
+          ['Insert new line', modEnter ? ['Enter'] : ['Shift', 'Enter']],
+          ['Rename active thread', ['Double-click title']],
+        ],
+      },
+      {
+        title: 'Terminal & Settings',
+        rows: [
+          ['Toggle integrated terminal', ['Ctrl', '`']],
+          ['Clear active terminal', ['Ctrl', 'L']],
+          ['Copy terminal selection', ['Ctrl', 'Shift', 'C']],
+          ['Focus Settings search', ['/']],
+        ],
+      },
+    ]
+    return groups.map((g) => `
+      <h2 class="set-h">${esc(g.title)}</h2>
+      <div class="set-card" data-setting-key="keybindings">
+        ${g.rows.map(([label, keys]) => `
+          <div class="set-row" style="min-height:46px">
+            <div class="kbd-row grow">
+              <span>${esc(label)}</span>
+              <span class="kbd-keys">${keys.map((k) => `<span class="kbd-hint">${esc(k)}</span>`).join('')}</span>
+            </div>
+          </div>`).join('')}
+      </div>`).join('')
+  }
+
+  // ═════════ 7. Providers & Models ═════════
   function providerTileIcon(kind) {
     if (kind === 'acp-stdio') return 'puzzle'
     if (!isHttp(kind)) return 'terminal-2'
@@ -265,7 +1172,7 @@ export function mountSettings() {
 
   function providersHtml() {
     const list = state.providers
-    let html = `<h2 class="set-h"><span class="grow">Providers</span>
+    let html = `<h2 class="set-h" data-setting-key="providersList"><span class="grow">Providers</span>
       ${editor && !editor.id ? '' : `<span class="set-h-actions"><button type="button" class="btn sm btn-light" data-p="catalog">${icon('plus')}Add provider</button><button type="button" class="btn sm btn-quiet" data-p="new">${icon('plus')}Add custom provider</button></span>`}</h2>
       <p class="set-desc">Connect your existing AI subscriptions (Google AI Pro/Ultra, Claude Pro/Max, ChatGPT Plus/Pro, OpenRouter OAuth) or API keys. Credentials stay in your OS credential vault; click any blurred email to reveal or hide it.</p>`
 
@@ -580,145 +1487,19 @@ export function mountSettings() {
     }
   }
 
-  // ═════════ Appearance & Backgrounds ═════════
-  let uploadingBg = false
-
-  function appearanceHtml() {
-    const s = state.settings
-    if (!s) return `<p class="set-desc" style="margin-top:12px">Settings are unavailable while offline.</p>`
-    const activePreset = s.backgroundPreset || 'none'
-    const placement = s.backgroundPlacement || 'sidebar-header'
-    const opacity = Number.isFinite(s.backgroundOpacity) ? s.backgroundOpacity : 85
-    const customUrl = customBgUrl(s)
-
-    const swatchCard = (id, name, bgStyle, bgSize = '') => {
-      const sel = activePreset === id
-      const styleAttr = id === 'none'
-        ? 'background:#0b0b0b'
-        : `background-image:${bgStyle};${bgSize ? `background-size:${bgSize};` : 'background-size:cover;'}background-position:center;`
-      return `<button type="button" class="bg-swatch${sel ? ' active' : ''}" data-bg-preset="${esc(id)}" aria-pressed="${sel}">
-        <span class="bg-thumb" style="${esc(styleAttr)}">
-          <img class="bg-thumb-mark" src="/assets/starsides.svg" alt="" />
-          ${sel ? `<span class="bg-check">${icon('check', 'ti-xs')}</span>` : ''}
-        </span>
-        <span class="bg-name truncate">${esc(name)}</span>
-      </button>`
-    }
-
-    const customTile = customUrl
-      ? swatchCard('custom', 'Custom image', `url('${customUrl}')`, 'cover')
-      : ''
-    const glass = getSidebarGlass()
-
-    return `
-      <h2 class="set-h">Sidebar translucency</h2>
-      <p class="set-desc">Let your desktop wallpaper softly shine through the sidebar with native Windows frosted glass while keeping the workspace crisp.</p>
-
-      <div class="set-card">
-        <div class="set-row">
-          <div class="grow"><div class="set-row-title">Glass effect</div><div class="set-row-sub">Acrylic blurs behind the window; Mica tints with your wallpaper</div></div>
-          <div class="set-row-ctl">
-            <div class="seg" role="group" aria-label="Sidebar glass effect">
-              ${SIDEBAR_GLASS_MODES.map((m) => `<button type="button" data-glass-mode="${m.id}" aria-pressed="${glass.mode === m.id}">${esc(m.label)}</button>`).join('')}
-            </div>
-          </div>
-        </div>
-        ${glass.mode !== 'solid' ? `
-          <div class="set-row">
-            <div class="grow"><div class="set-row-title">Glass tint</div><div class="set-row-sub">Smoked black, dark charcoal, or graphite</div></div>
-            <div class="set-row-ctl">
-              <div class="seg" role="group" aria-label="Sidebar glass tint">
-                ${SIDEBAR_GLASS_TONES.map((t) => `<button type="button" data-glass-tone="${t.id}" aria-pressed="${glass.tone === t.id}">${esc(t.label)}</button>`).join('')}
-              </div>
-            </div>
-          </div>
-          <div class="set-row">
-            <div class="grow"><div class="set-row-title">Tint opacity</div><div class="set-row-sub">Lower lets more background through; higher makes it darker</div></div>
-            <div class="set-row-ctl bg-slider-ctl">
-              <input type="range" class="bg-slider" data-glass-tint min="25" max="94" step="1" value="${glass.tint}" aria-label="Sidebar tint opacity" />
-              <span class="bg-slider-val num" data-glass-tint-val>${glass.tint}%</span>
-            </div>
-          </div>` : ''}
-      </div>
-
-      <h2 class="set-h">Background</h2>
-      <p class="set-desc">Add a subtle atmospheric backdrop to the sidebar header (like T3), the full sidebar, or across the whole app—or upload your own image.</p>
-
-      <div class="set-card">
-        <div class="set-row">
-          <div class="grow"><div class="set-row-title">Placement</div><div class="set-row-sub">Where the background appears</div></div>
-          <div class="set-row-ctl">
-            <div class="seg" role="group" aria-label="Background placement">
-              ${BACKGROUND_PLACEMENTS.map((p) => `<button type="button" data-bg-place="${p.id}" aria-pressed="${placement === p.id}">${esc(p.label)}</button>`).join('')}
-            </div>
-          </div>
-        </div>
-        <div class="set-row">
-          <div class="grow"><div class="set-row-title">Intensity</div><div class="set-row-sub">Keep text crisp over brighter wallpapers</div></div>
-          <div class="set-row-ctl bg-slider-ctl">
-            <input type="range" class="bg-slider" data-bg-opacity min="15" max="100" step="1" value="${opacity}" aria-label="Background intensity" />
-            <span class="bg-slider-val num" data-bg-opacity-val>${opacity}%</span>
-          </div>
-        </div>
-      </div>
-
-      <h2 class="set-h">Upload your own</h2>
-      <div class="set-card">
-        <div class="bg-upload" data-bg-drop>
-          <input type="file" class="sr-only" id="bg-file-input" data-bg-file accept="image/png,image/jpeg,image/webp,image/gif,image/avif" />
-          ${customUrl ? `<span class="bg-upload-thumb" style="background-image:url('${esc(customUrl)}')"></span>` : `<span class="bg-upload-icon">${icon('palette')}</span>`}
-          <div class="grow">
-            <div class="set-row-title">${uploadingBg ? 'Uploading background…' : customUrl ? 'Custom image saved' : 'Drop an image here or browse'}</div>
-            <div class="set-row-sub">PNG, JPEG, WebP, GIF, or AVIF up to 16 MB</div>
-          </div>
-          <div class="set-row-ctl">
-            ${customUrl ? `<button type="button" class="btn sm btn-danger" data-bg-remove ${uploadingBg ? 'disabled' : ''}>${icon('trash')}Remove</button>` : ''}
-            <label for="bg-file-input" class="btn sm btn-light${uploadingBg ? ' disabled' : ''}">${icon('plus')}${customUrl ? 'Replace' : 'Choose image'}</label>
-          </div>
-        </div>
-      </div>
-
-      <h2 class="set-h">Presets</h2>
-      <div class="bg-grid">
-        ${customTile}
-        ${BACKGROUND_PRESETS.map((p) => swatchCard(p.id, p.name, p.css, p.size || '100% 100%')).join('')}
-      </div>`
-  }
-
-  async function handleBackgroundUpload(file) {
-    if (!file || uploadingBg) return
-    if (file.size > 16 * 1024 * 1024) {
-      toast('Image must be 16 MB or smaller', 'error')
-      return
-    }
-    uploadingBg = true
-    renderBody()
-    try {
-      const saved = await api.uploadBackground(file)
-      if (saved) {
-        state.settings = saved
-        applyAppearance(saved)
-      }
-      toast('Custom background applied', 'ok')
-    } catch (err) {
-      toast(`Upload failed: ${err.message}`, 'error')
-    } finally {
-      uploadingBg = false
-      renderBody()
-    }
-  }
-
-  // ═════════ General & Permissions ═════════
-  function generalHtml() {
+  // ═════════ 8. Defaults & safety (Agents) ═════════
+  function agentsHtml() {
     const s = state.settings
     if (!s) return `<p class="set-desc" style="margin-top:12px">Settings are unavailable while offline.</p>`
     const prov = providerById(s.defaultProviderId)
     const model = prov?.models.find((m) => m.id === s.defaultModelId)
     const levels = model?.effortLevels?.length ? model.effortLevels : EFFORTS
+    const instrVal = customInstructionsDraft !== null ? customInstructionsDraft : (s.customInstructions || '')
+
     return `
-      <h2 class="set-h">Defaults</h2>
-      <p class="set-desc">Used for every new thread. You can still switch model and effort per thread from the composer.</p>
-      <div class="set-card">
+      <h2 class="set-h">New thread defaults</h2>
+      <p class="set-desc">Used for every new thread. You can still switch model, effort, and permissions per thread from the composer.</p>
+      <div class="set-card" data-setting-key="defaultProviderId">
         <div class="set-row">
           <div class="grow"><div class="set-row-title">Default provider</div><div class="set-row-sub">Where new threads run</div></div>
           <div class="set-row-ctl"><button type="button" class="dropdown-btn" data-g="provider"><span class="label">${esc(prov?.name || s.defaultProviderId || 'Choose provider')}</span>${icon('chevron-down')}</button></div>
@@ -736,59 +1517,314 @@ export function mountSettings() {
       <h2 class="set-h">Permissions</h2>
       <p class="set-desc">Supervised asks before every command and edit. Auto-accept applies file edits but still asks for commands. Full access runs everything without asking.</p>
       <div class="set-card">
-        <div class="set-row">
+        <div class="set-row" data-setting-key="defaultPermissionMode">
           <div class="grow"><div class="set-row-title">Default permission mode</div></div>
           <div class="set-row-ctl"><div class="seg" role="group" aria-label="Default permission mode">${PERMISSION_MODES.map((m) => `<button type="button" data-g="perm" data-v="${m}" aria-pressed="${s.defaultPermissionMode === m}">${esc(PERMISSION_LABEL[m])}</button>`).join('')}</div></div>
         </div>
       </div>
 
-      <h2 class="set-h">Interface</h2>
+      <h2 class="set-h">Custom instructions</h2>
+      <p class="set-desc">Persistent preferences appended to every agent turn across native HTTP providers and CLI harnesses.</p>
       <div class="set-card">
-        <div class="set-row">
-          <div class="grow"><div class="set-row-title">Reduced motion</div><div class="set-row-sub">Turn off transitions and shimmer</div></div>
-          <div class="set-row-ctl"><button type="button" class="switch" role="switch" aria-checked="${!!s.reducedMotion}" data-g="reducedMotion" aria-label="Reduced motion"></button></div>
-        </div>
-        <div class="set-row">
-          <div class="grow"><div class="set-row-title">Show host telemetry</div><div class="set-row-sub">CPU, memory and disk in the info card</div></div>
-          <div class="set-row-ctl"><button type="button" class="switch" role="switch" aria-checked="${s.showHostTelemetry !== false}" data-g="showHostTelemetry" aria-label="Show host telemetry"></button></div>
-        </div>
-        <div class="set-row">
-          <div class="grow"><div class="set-row-title">Confirm before deleting threads</div><div class="set-row-sub">Ask for confirmation before removing a thread</div></div>
-          <div class="set-row-ctl"><button type="button" class="switch" role="switch" aria-checked="${state.ui.confirmDeleteThread !== false}" data-g="confirmDeleteThread" aria-label="Confirm before deleting threads"></button></div>
+        <div class="set-row stack" data-setting-key="customInstructions">
+          <textarea class="textarea set-instructions" data-custom-instr rows="4" placeholder="e.g. Prefer concise answers. Run tests after editing Rust files. Never commit secrets." spellcheck="true">${esc(instrVal)}</textarea>
+          <div class="set-instr-bar">
+            <span class="set-row-sub num" data-instr-count>${instrVal.trim().length} chars${customInstructionsDirty ? ' · Unsaved changes' : ''}</span>
+            <span class="grow"></span>
+            ${instrVal ? `<button type="button" class="btn sm btn-ghost" data-g="clearInstructions">Clear</button>` : ''}
+            <button type="button" class="btn sm btn-light" data-g="saveInstructions" ${customInstructionsDirty ? '' : 'disabled'}>${icon('device-floppy')}Save instructions</button>
+          </div>
         </div>
       </div>`
   }
 
-  function shortcutsHtml() {
-    const rows = [
-      ['Command palette', ['Ctrl', 'K']],
-      ['Toggle terminal', ['Ctrl', '`']],
-      ['Send message', ['Enter']],
-      ['New line', ['Shift', 'Enter']],
-      ['Back', ['Alt', 'Left']],
-      ['Forward', ['Alt', 'Right']],
-      ['Close popover / dialog', ['Esc']],
-    ]
-    return `<h2 class="set-h">Keyboard</h2><div class="set-card">${rows.map(([label, keys]) => `
-      <div class="set-row" style="min-height:46px"><div class="kbd-row grow"><span>${esc(label)}</span>
-      <span class="kbd-keys">${keys.map((k) => `<span class="kbd-hint">${esc(k)}</span>`).join('')}</span></div></div>`).join('')}</div>`
+  // ═════════ 9. Projects ═════════
+  function projectsHtml() {
+    const projects = state.projects || []
+    return `
+      <h2 class="set-h" data-setting-key="projectsList">
+        <span class="grow">Projects</span>
+        <span class="set-h-actions">
+          <button type="button" class="btn sm btn-light" data-proj="add">${icon('folder-plus')}Add project</button>
+        </span>
+      </h2>
+      <p class="set-desc">Local folders registered in Star Code. Each project tracks its own threads, Git diffs, worktrees, and quick scripts.</p>
+      ${projects.length ? `<div class="set-card">
+        ${projects.map((p) => {
+          const threadsCount = state.threads.filter((t) => t.projectId === p.id && t.status !== 'settled').length
+          const scriptsCount = (p.scripts || []).length
+          const hasImg = isImageProjectIcon(p.icon)
+          return `<div class="set-row" data-proj-id="${esc(p.id)}">
+            <span class="proj-tile${hasImg ? ' has-img' : ''}">${projectTileHtml(p)}</span>
+            <div class="grow min-w-0">
+              <div class="set-row-title">
+                <span class="truncate">${esc(p.name)}</span>
+                <span class="badge">${threadsCount} thread${threadsCount === 1 ? '' : 's'}</span>
+                ${scriptsCount ? `<span class="badge">${scriptsCount} script${scriptsCount === 1 ? '' : 's'}</span>` : ''}
+              </div>
+              <div class="set-row-sub mono" title="${esc(p.path)}">${esc(p.path)}</div>
+            </div>
+            <div class="set-row-ctl">
+              <button type="button" class="icon-btn sm" data-proj="explorer" title="Open in ${esc(fileManagerName())}" aria-label="Open folder">${icon('folder-open')}</button>
+              <button type="button" class="btn sm btn-ghost" data-proj="edit">Edit</button>
+              <button type="button" class="icon-btn sm" data-proj="delete" title="Remove project" aria-label="Remove project">${icon('trash')}</button>
+            </div>
+          </div>`
+        }).join('')}
+      </div>` : `<div class="set-card"><div class="set-row"><span class="grow set-row-sub" style="white-space:normal">No projects added yet. Click “Add project” to connect a local repository or folder.</span></div></div>`}`
   }
 
+  // ═════════ 10. SSH & remote ═════════
+  function connectionsHtml() {
+    const s = state.settings
+    if (!s) return `<p class="set-desc" style="margin-top:12px">Settings are unavailable while offline.</p>`
+    const hosts = state.sshHosts || []
+    const timeoutSecs = Number(s.sshDefaultTimeoutSecs) || 60
+    const timeoutLbl = SSH_TIMEOUT_OPTIONS.find((o) => Number(o.value) === timeoutSecs)?.label || `${timeoutSecs}s`
+
+    return `
+      <h2 class="set-h">Agent remote access</h2>
+      <p class="set-desc">Control how AI agents interact with your saved SSH servers through Star Code's built-in loopback MCP server.</p>
+      <div class="set-card">
+        <div class="set-row" data-setting-key="enableSshTools">
+          <div class="grow">
+            <div class="set-row-title">Enable SSH tools for agents</div>
+            <div class="set-row-sub">Expose saved SSH servers and built-in tools (ssh_exec, ssh_install, file read/write) to native and CLI providers.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="switch" role="switch" aria-checked="${s.enableSshTools !== false}" data-g="enableSshTools" aria-label="Enable SSH tools for agents"></button>
+          </div>
+        </div>
+        <div class="set-row" data-setting-key="sshDefaultTimeoutSecs">
+          <div class="grow">
+            <div class="set-row-title">Default command timeout</div>
+            <div class="set-row-sub">Maximum time a remote SSH command may run when no explicit timeout is passed.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="dropdown-btn sm-dd" data-g="sshDefaultTimeoutSecs">
+              <span class="label">${esc(timeoutLbl)}</span>${icon('chevron-down')}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="set-h">
+        <span class="grow">Saved SSH servers</span>
+        <span class="set-h-actions">
+          <button type="button" class="btn sm btn-light" data-g="openSshHub">${icon('server')}Open SSH Manager</button>
+        </span>
+      </h2>
+      ${hosts.length ? `<div class="set-card">
+        ${hosts.map((h) => `
+          <div class="set-row">
+            <span class="prov-tile">${icon('server')}</span>
+            <div class="grow min-w-0">
+              <div class="set-row-title">
+                <span class="truncate">${esc(h.name)}</span>
+                ${h.lastOs ? `<span class="badge">${esc(h.lastOs)}</span>` : ''}
+                ${h.lastPkgManager ? `<span class="badge">${esc(h.lastPkgManager)}</span>` : ''}
+              </div>
+              <div class="set-row-sub mono">${esc(`${h.username}@${h.host}:${h.port}`)}${h.defaultPath ? ` · ${esc(h.defaultPath)}` : ''}</div>
+            </div>
+            <div class="set-row-ctl">
+              <span class="badge ${h.hostFingerprint ? 'ok' : ''}">${h.hostFingerprint ? 'Verified' : 'Unverified'}</span>
+            </div>
+          </div>`).join('')}
+      </div>` : `<div class="set-card"><div class="set-row"><span class="grow set-row-sub" style="white-space:normal">No SSH servers configured yet. Open SSH Manager to add a VPS or remote host.</span></div></div>`}`
+  }
+
+  // ═════════ 11. Maintenance ═════════
+  function maintenanceHtml() {
+    const ready = state.providers.filter((p) => p.enabled && p.available).length
+    const openThreads = state.threads.filter((t) => t.status !== 'settled').length
+    const settledThreads = state.threads.length - openThreads
+
+    return `
+      <h2 class="set-h">Backup &amp; portability</h2>
+      <p class="set-desc">Export your Star Code preferences (excluding API keys, OAuth tokens, and SSH credentials) or restore from a JSON backup.</p>
+      <div class="set-card" data-setting-key="exportSettings">
+        <div class="set-row">
+          <div class="grow">
+            <div class="set-row-title">Export settings</div>
+            <div class="set-row-sub">Download current preferences and sidebar glass config as JSON.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="btn sm btn-quiet" data-maint="export">${icon('download')}Export JSON</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <div class="grow">
+            <div class="set-row-title">Import settings</div>
+            <div class="set-row-sub">Apply preferences from a previously exported Star Code settings file.</div>
+          </div>
+          <div class="set-row-ctl">
+            <input type="file" class="sr-only" id="settings-import-file" data-maint-import accept="application/json,.json" />
+            <label for="settings-import-file" class="btn sm btn-quiet">${icon('file-plus')}Import JSON</label>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="set-h">Workspace state</h2>
+      <div class="set-card" data-setting-key="resetAll">
+        <div class="set-row">
+          <div class="grow">
+            <div class="set-row-title">Reset local UI layout</div>
+            <div class="set-row-sub">Expand all collapsed project groups and reset saved terminal drawer height and sidebar glass.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="btn sm btn-quiet" data-maint="reset-ui">Reset layout</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <div class="grow">
+            <div class="set-row-title">Restore all default settings</div>
+            <div class="set-row-sub">Reset every preference to factory defaults. Your providers, projects, SSH servers, and threads are kept.</div>
+          </div>
+          <div class="set-row-ctl">
+            <button type="button" class="btn sm btn-danger" data-maint="reset-all">${icon('refresh')}Restore all</button>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="set-h">Diagnostics</h2>
+      <div class="set-card">
+        <div class="set-row">
+          <div class="grow"><div class="set-row-title">Daemon status</div><div class="set-row-sub">Local Rust server and WebSocket stream</div></div>
+          <div class="set-row-ctl">
+            <span class="badge ${state.connection === 'online' ? 'ok' : 'warn'}">${state.connection === 'online' ? 'Connected' : state.connection === 'connecting' ? 'Connecting' : 'Offline'}</span>
+            <button type="button" class="btn sm btn-ghost" data-maint="reload">${icon('refresh')}Sync</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <div class="grow"><div class="set-row-title">Local workspace inventory</div><div class="set-row-sub">Stored in SQLite under .star-data</div></div>
+          <div class="set-row-ctl">
+            <span class="secondary num" style="font-size:12.5px">${state.projects.length} projects · ${openThreads} active / ${settledThreads} settled · ${ready}/${state.providers.length} providers · ${(state.sshHosts || []).length} SSH</span>
+          </div>
+        </div>
+      </div>`
+  }
+
+  // ═════════ 12. About ═════════
   function aboutHtml() {
     const h = state.host
     const ready = state.providers.filter((p) => p.enabled && p.available).length
-    return `<div class="about-hero">
+    return `<div class="about-hero" data-setting-key="aboutInfo">
         <img src="/assets/starsides.svg" alt="" />
         <span class="name">Star Code</span>
-        <span class="tag">A local-first coding agent workspace. Bring any model API or agent CLI, keep every thread, diff and checkpoint on your machine.</span>
+        <span class="tag">A local-first coding agent workspace. Bring any model API or agent CLI, keep every thread, diff, checkpoint, and SSH host on your machine.</span>
       </div>
       <div class="set-card">
         <div class="set-row"><div class="grow"><div class="set-row-title">Host</div></div><span class="secondary" style="font-size:13px">${esc(h?.hostname || 'Unknown')}</span></div>
         <div class="set-row"><div class="grow"><div class="set-row-title">Operating system</div></div><span class="secondary" style="font-size:13px">${esc(h?.os || 'Unknown')}</span></div>
+        <div class="set-row"><div class="grow"><div class="set-row-title">File manager</div></div><span class="secondary" style="font-size:13px">${esc(fileManagerName())}</span></div>
         <div class="set-row"><div class="grow"><div class="set-row-title">Daemon connection</div></div><span class="badge ${state.connection === 'online' ? 'ok' : 'warn'}">${state.connection === 'online' ? 'Connected' : state.connection === 'connecting' ? 'Connecting' : 'Offline'}</span></div>
         <div class="set-row"><div class="grow"><div class="set-row-title">Providers ready</div></div><span class="secondary num" style="font-size:13px">${ready} of ${state.providers.length}</span></div>
-        <div class="set-row"><div class="grow"><div class="set-row-title">Projects · Threads</div></div><span class="secondary num" style="font-size:13px">${state.projects.length} · ${state.threads.length}</span></div>
+        <div class="set-row"><div class="grow"><div class="set-row-title">Projects · Threads · SSH</div></div><span class="secondary num" style="font-size:13px">${state.projects.length} · ${state.threads.length} · ${(state.sshHosts || []).length}</span></div>
       </div>`
+  }
+
+  // ═════════ Multi-select Navigation Entries Popover ═════════
+  function openNavEntriesPopover(anchor) {
+    if (!state.settings) return
+    const current = new Set(
+      Array.isArray(state.settings.sidebarNavItems) ? state.settings.sidebarNavItems : ALL_SIDEBAR_NAV_IDS,
+    )
+    const box = el(`<div class="nav-picker">
+      <div class="nav-picker-head">Sidebar navigation</div>
+      <div class="nav-picker-list"></div>
+      <div class="nav-picker-foot">
+        <button type="button" class="btn sm btn-ghost" data-np-all>Show all</button>
+        <button type="button" class="btn sm btn-ghost" data-np-none>Hide all</button>
+      </div>
+    </div>`)
+    const listEl = box.querySelector('.nav-picker-list')
+
+    function paintList() {
+      listEl.innerHTML = HUB_ITEMS.map((item) => {
+        const on = current.has(item.id)
+        return `<button type="button" class="nav-picker-item" data-np-id="${esc(item.id)}" role="menuitemcheckbox" aria-checked="${on}">
+          <span class="nav-picker-ic">${HUB_ICONS[item.id]}</span>
+          <span class="grow truncate">${esc(item.label)}</span>
+          <span class="nav-picker-check${on ? ' on' : ''}">${icon('check', 'ti-xs')}</span>
+        </button>`
+      }).join('')
+    }
+
+    function commit() {
+      const ordered = HUB_ITEMS.map((i) => i.id).filter((id) => current.has(id))
+      saveSettings({ sidebarNavItems: ordered })
+      const lbl = anchor.querySelector('.label')
+      if (lbl) lbl.textContent = `${ordered.length} of ${HUB_ITEMS.length} on`
+    }
+
+    box.addEventListener('click', (e) => {
+      const row = e.target.closest('[data-np-id]')
+      if (row) {
+        const id = row.dataset.npId
+        if (current.has(id)) current.delete(id)
+        else current.add(id)
+        paintList()
+        commit()
+        return
+      }
+      if (e.target.closest('[data-np-all]')) {
+        HUB_ITEMS.forEach((i) => current.add(i.id))
+        paintList()
+        commit()
+      } else if (e.target.closest('[data-np-none]')) {
+        current.clear()
+        paintList()
+        commit()
+      }
+    })
+
+    paintList()
+    openPopover(anchor, box, { placement: 'bottom', align: 'end', className: 'popover-nav-picker' })
+  }
+
+  // ═════════ Export / Import Maintenance ═════════
+  function exportSettingsJson() {
+    if (!state.settings) return
+    const payload = {
+      schema: 'star-code-settings-v1',
+      exportedAt: new Date().toISOString(),
+      settings: { ...state.settings, customBackgroundVersion: null },
+      sidebarGlass: getSidebarGlass(),
+    }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `star-code-settings-${new Date().toISOString().slice(0, 10)}.json`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    toast('Settings exported', 'ok')
+  }
+
+  async function importSettingsFile(file) {
+    if (!file || !state.settings) return
+    try {
+      const text = await file.text()
+      const parsed = JSON.parse(text)
+      const incoming = parsed?.settings && typeof parsed.settings === 'object' ? parsed.settings : parsed
+      if (!incoming || typeof incoming !== 'object') throw new Error('Invalid settings JSON')
+      const allowed = {}
+      for (const k of Object.keys(state.settings)) {
+        if (k === 'customBackgroundVersion') continue
+        if (Object.hasOwn(incoming, k) && incoming[k] !== undefined) allowed[k] = incoming[k]
+      }
+      if (parsed?.sidebarGlass && typeof parsed.sidebarGlass === 'object') {
+        setSidebarGlass(parsed.sidebarGlass)
+      }
+      await saveSettings(allowed)
+      if (typeof allowed.confirmDeleteThread === 'boolean') setConfirmDeleteThread(allowed.confirmDeleteThread)
+      toast('Settings imported', 'ok')
+      renderBody()
+    } catch (err) {
+      toast(`Import failed: ${err.message}`, 'error')
+    }
   }
 
   // ═════════ Events ═════════
@@ -808,6 +1844,30 @@ export function mountSettings() {
       applyAppearance(state.settings)
       return
     }
+    if (e.target.matches('[data-chat-font]') && state.settings) {
+      const v = Number(e.target.value)
+      state.settings.chatFontSize = v
+      const valEl = body.querySelector('[data-chat-font-val]')
+      if (valEl) valEl.textContent = `${v}px`
+      document.documentElement.style.setProperty('--chat-font-size', `${v}px`)
+      return
+    }
+    if (e.target.matches('[data-term-font]') && state.settings) {
+      const v = Number(e.target.value)
+      state.settings.terminalFontSize = v
+      const valEl = body.querySelector('[data-term-font-val]')
+      if (valEl) valEl.textContent = `${v}px`
+      return
+    }
+    if (e.target.matches('[data-custom-instr]')) {
+      customInstructionsDraft = e.target.value
+      customInstructionsDirty = customInstructionsDraft !== (state.settings?.customInstructions || '')
+      const cnt = body.querySelector('[data-instr-count]')
+      if (cnt) cnt.textContent = `${customInstructionsDraft.trim().length} chars${customInstructionsDirty ? ' · Unsaved changes' : ''}`
+      const saveBtn = body.querySelector('[data-g="saveInstructions"]')
+      if (saveBtn) saveBtn.disabled = !customInstructionsDirty
+      return
+    }
     const f = e.target.dataset.f
     if (f && editor) {
       editor[f] = e.target.value
@@ -824,10 +1884,24 @@ export function mountSettings() {
       saveSettings({ backgroundOpacity: Number(e.target.value) })
       return
     }
+    if (e.target.matches('[data-chat-font]')) {
+      saveSettings({ chatFontSize: Number(e.target.value) })
+      return
+    }
+    if (e.target.matches('[data-term-font]')) {
+      saveSettings({ terminalFontSize: Number(e.target.value) })
+      return
+    }
     if (e.target.matches('[data-bg-file]')) {
       const file = e.target.files?.[0]
       e.target.value = ''
       if (file) handleBackgroundUpload(file)
+      return
+    }
+    if (e.target.matches('[data-maint-import]')) {
+      const file = e.target.files?.[0]
+      e.target.value = ''
+      if (file) importSettingsFile(file)
     }
   }
 
@@ -854,6 +1928,17 @@ export function mountSettings() {
 
   function onBodyClick(e) {
     if (handleEmailBlurClick(e)) return
+
+    const jumpBtn = e.target.closest('[data-search-jump]')
+    if (jumpBtn) {
+      const targetTab = jumpBtn.dataset.searchJump
+      pendingHighlightKey = jumpBtn.dataset.jumpKey || null
+      navFilter = ''
+      if (searchInput) searchInput.value = ''
+      go(targetTab)
+      return
+    }
+
     const glassMode = e.target.closest('[data-glass-mode]')
     if (glassMode) {
       setSidebarGlass({ mode: glassMode.dataset.glassMode })
@@ -885,6 +1970,55 @@ export function mountSettings() {
       }).catch((err) => toast(`Could not remove background: ${err.message}`, 'error'))
       return
     }
+
+    const projBtn = e.target.closest('[data-proj]')
+    if (projBtn) {
+      const act = projBtn.dataset.proj
+      const pid = projBtn.closest('[data-proj-id]')?.dataset.projId
+      const proj = state.projects.find((x) => x.id === pid)
+      if (act === 'add') openAddProject()
+      else if (act === 'edit' && proj) openEditProject(proj)
+      else if (act === 'explorer' && proj) openExplorer(proj.path)
+      else if (act === 'delete' && proj) {
+        const needsConfirm = state.settings?.confirmDeleteProject !== false
+        if (needsConfirm && !armed(projBtn)) return
+        deleteProject(proj.id)
+      }
+      return
+    }
+
+    const maintBtn = e.target.closest('[data-maint]')
+    if (maintBtn) {
+      const act = maintBtn.dataset.maint
+      if (act === 'export') exportSettingsJson()
+      else if (act === 'reset-ui') {
+        saveJSON('sc.collapsed', {})
+        try { localStorage.removeItem('sc.termHeight') } catch { /* ignore */ }
+        setSidebarGlass({ mode: 'acrylic', tone: 'black', tint: 80 })
+        setUI({ collapsed: {} })
+        toast('Local UI layout reset', 'ok')
+      } else if (act === 'reset-all') {
+        if (!armed(maintBtn, `${icon('refresh')}Confirm restore`)) return
+        const merged = {}
+        for (const fn of Object.values(TAB_DEFAULTS)) Object.assign(merged, fn())
+        setSidebarGlass({ mode: 'acrylic', tone: 'black', tint: 80 })
+        setConfirmDeleteThread(true)
+        customInstructionsDraft = ''
+        customInstructionsDirty = false
+        saveSettings(merged).then(() => {
+          toast('All settings restored to defaults', 'ok')
+          renderBody()
+        })
+      } else if (act === 'reload') {
+        api.bootstrap().then((snap) => {
+          if (snap?.settings) { state.settings = snap.settings; applyAppearance(snap.settings) }
+          toast('Synced with local daemon', 'ok')
+          renderBody()
+        }).catch((err) => toast(`Sync failed: ${err.message}`, 'error'))
+      }
+      return
+    }
+
     const acctBtn = e.target.closest('[data-acct]')
     if (acctBtn) {
       const act = acctBtn.dataset.acct
@@ -957,7 +2091,32 @@ export function mountSettings() {
     if (gBtn && state.settings) {
       const g = gBtn.dataset.g
       const s = state.settings
-      if (g === 'provider') {
+
+      if (g === 'sidebarNavItems') {
+        if (gBtn.getAttribute('aria-expanded') === 'true') { closePopover(); return }
+        openNavEntriesPopover(gBtn)
+      } else if (g === 'projectOrder') {
+        openDropdown(gBtn, PROJECT_ORDER_OPTIONS, s.projectOrder || 'recent', (v) => saveSettings({ projectOrder: v }))
+      } else if (g === 'terminalDefaultShell') {
+        const items = [
+          { value: '', label: 'Auto (system default)', sub: 'Uses the first available local shell' },
+          ...availableShells.map((sh) => ({ value: sh.id, label: sh.label, sub: sh.id })),
+        ]
+        openDropdown(gBtn, items, s.terminalDefaultShell || '', (v) => saveSettings({ terminalDefaultShell: v }))
+      } else if (g === 'terminalScrollback') {
+        openDropdown(gBtn, SCROLLBACK_OPTIONS, String(s.terminalScrollback || 5000), (v) => saveSettings({ terminalScrollback: Number(v) }))
+      } else if (g === 'terminalCursorStyle') {
+        saveSettings({ terminalCursorStyle: gBtn.dataset.v })
+      } else if (g === 'sshDefaultTimeoutSecs') {
+        openDropdown(gBtn, SSH_TIMEOUT_OPTIONS, String(s.sshDefaultTimeoutSecs || 60), (v) => saveSettings({ sshDefaultTimeoutSecs: Number(v) }))
+      } else if (g === 'openSshHub') {
+        setUI({ settings: false })
+        openHub('ssh')
+      } else if (g === 'density') {
+        saveSettings({ compactDensity: gBtn.dataset.v === 'compact' })
+      } else if (g === 'sendKey') {
+        saveSettings({ sendKey: gBtn.dataset.v })
+      } else if (g === 'provider') {
         const items = state.providers.map((p) => ({ value: p.id, label: p.name, sub: `${kindInfo(p.kind).label} · ${providerStatus(p).label}`, disabled: !p.enabled }))
         openDropdown(gBtn, items, s.defaultProviderId, (v) => {
           const p = providerById(v)
@@ -968,16 +2127,73 @@ export function mountSettings() {
         const p = providerById(s.defaultProviderId)
         const items = (p?.models || []).map((m) => ({ value: m.id, label: m.label || m.id, sub: m.id }))
         openDropdown(gBtn, items, s.defaultModelId, (v) => saveSettings({ defaultModelId: v }), { empty: 'This provider has no models' })
-      } else if (g === 'effort') saveSettings({ defaultEffort: gBtn.dataset.v })
-      else if (g === 'perm') saveSettings({ defaultPermissionMode: gBtn.dataset.v })
-      else if (g === 'reducedMotion' || g === 'showHostTelemetry') {
-        const cur = g === 'showHostTelemetry' ? s.showHostTelemetry !== false : !!s.reducedMotion
-        gBtn.setAttribute('aria-checked', String(!cur))
-        saveSettings({ [g]: !cur })
+      } else if (g === 'effort') {
+        saveSettings({ defaultEffort: gBtn.dataset.v })
+      } else if (g === 'perm') {
+        saveSettings({ defaultPermissionMode: gBtn.dataset.v })
+      } else if (g === 'saveInstructions') {
+        const val = customInstructionsDraft !== null ? customInstructionsDraft : (s.customInstructions || '')
+        customInstructionsDirty = false
+        saveSettings({ customInstructions: val }).then(() => {
+          toast('Custom instructions saved', 'ok')
+          renderBody()
+        })
+      } else if (g === 'clearInstructions') {
+        customInstructionsDraft = ''
+        customInstructionsDirty = false
+        saveSettings({ customInstructions: '' }).then(() => {
+          toast('Custom instructions cleared', 'ok')
+          renderBody()
+        })
+      } else if (g === 'desktopNotifications') {
+        const next = !s.desktopNotifications
+        if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+          Notification.requestPermission().then((perm) => {
+            if (perm === 'granted') {
+              saveSettings({ desktopNotifications: true })
+            } else {
+              toast('Desktop notification permission was not granted', 'info')
+              renderBody()
+            }
+          }).catch(() => saveSettings({ desktopNotifications: false }))
+        } else {
+          gBtn.setAttribute('aria-checked', String(next))
+          saveSettings({ desktopNotifications: next })
+        }
       } else if (g === 'confirmDeleteThread') {
-        const next = state.ui.confirmDeleteThread === false
+        const next = s.confirmDeleteThread === false
         gBtn.setAttribute('aria-checked', String(next))
         setConfirmDeleteThread(next)
+        saveSettings({ confirmDeleteThread: next })
+      } else {
+        // Generic boolean toggle keys in AppSettings
+        const boolDefaults = {
+          inAppNotifications: true,
+          workingSection: true,
+          showSettledSection: true,
+          showHostTelemetry: true,
+          confirmSettleThread: false,
+          confirmDeleteProject: true,
+          confirmCloseTerminal: false,
+          reducedMotion: false,
+          blurEmails: true,
+          showContextRing: true,
+          expandWorkByDefault: false,
+          showMessageMeta: true,
+          showTimestamps: true,
+          autoCheckpoints: true,
+          defaultWorktree: false,
+          autoOpenDiffOnFinish: false,
+          diffWrapLines: false,
+          terminalCursorBlink: true,
+          enableSshTools: true,
+        }
+        if (Object.hasOwn(boolDefaults, g)) {
+          const cur = s[g] === undefined ? boolDefaults[g] : !!s[g]
+          const next = !cur
+          gBtn.setAttribute('aria-checked', String(next))
+          saveSettings({ [g]: next })
+        }
       }
     }
   }
@@ -1017,12 +2233,12 @@ export function mountSettings() {
   function openProviderCatalog() {
     let query = ''
     let category = 'all'
-    let picked = null // item from OFFICIAL_PROVIDERS when in Quick Connect step
+    let picked = null
     let draftKey = ''
     let draftUrl = ''
     let draftName = ''
     let busy = false
-    let status = null // { ok: boolean, detail: string } | null
+    let status = null
     let catModal = null
 
     const box = el(`<div class="modal modal-catalog"></div>`)
@@ -1386,27 +2602,6 @@ export function mountSettings() {
     catModal = openModal(box, { label: 'Add a provider' })
   }
 
-  async function startLogin(p) {
-    if (authBusy.has(p.id)) return
-    authBusy.add(p.id)
-    updateAuthInPlace(p.id)
-    try {
-      const res = await api.loginProvider(p.id)
-      if (res?.state === 'signed-in') {
-        toast(`Signed in to ${p.name}`, 'ok')
-      } else if (res?.ok && res?.state === 'pending') {
-        toast(res.detail || `Browser opened — sign in to ${p.name}`, 'info')
-      } else if (res && !res.ok) {
-        toast(res.detail || `Could not sign in to ${p.name}`, 'error')
-      }
-    } catch (err) {
-      toast(`Sign-in failed: ${err.message}`, 'error')
-    } finally {
-      authBusy.delete(p.id)
-      updateAuthInPlace(p.id)
-    }
-  }
-
   async function handleAccountAction(p, act, aid, btn) {
     if (act === 'switch') {
       openAuthFlowModal(p, { mode: 'switch' })
@@ -1546,14 +2741,15 @@ export function mountSettings() {
       if (editor.id) updateAuthInPlace(editor.id)
       return
     }
-    renderBody()
+    if (!navFilter) renderBody()
   }
 
-  // Re-render live data without clobbering an open editor's typed values.
   function refresh() {
     if (!modal) return
     const tab = state.ui.settingsTab
-    if (tab === 'providers' && editor) return // editor holds its own state; avoid losing focus
+    if (navFilter) return
+    if (tab === 'providers' && editor) return
+    if (tab === 'agents' && customInstructionsDirty) return
     renderBody()
   }
 
@@ -1564,6 +2760,8 @@ export function mountSettings() {
     }
   })
   on('providers', onProvidersUpdate)
+  on('projects', () => { if (modal && !navFilter && state.ui.settingsTab === 'projects') renderBody() })
+  on('sshHosts', () => { if (modal && !navFilter && state.ui.settingsTab === 'connections') renderBody() })
   on('settings', refresh)
-  on('connection', refresh)
+  on('connection', () => { renderNav(); refresh() })
 }

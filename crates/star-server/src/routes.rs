@@ -818,8 +818,22 @@ async fn get_settings(State(state): State<AppState>) -> Result<Json<AppSettings>
 
 async fn save_settings(
     State(state): State<AppState>,
-    Json(settings): Json<AppSettings>,
+    Json(mut settings): Json<AppSettings>,
 ) -> Result<Json<AppSettings>, ApiError> {
+    settings.background_opacity = settings.background_opacity.clamp(15, 100);
+    settings.chat_font_size = settings.chat_font_size.clamp(13, 18);
+    settings.terminal_font_size = settings.terminal_font_size.clamp(11, 18);
+    settings.terminal_scrollback = settings.terminal_scrollback.clamp(500, 50_000);
+    settings.ssh_default_timeout_secs = settings.ssh_default_timeout_secs.clamp(5, 900);
+    if !matches!(settings.project_order.as_str(), "recent" | "name" | "created") {
+        settings.project_order = "recent".into();
+    }
+    if !matches!(settings.send_key.as_str(), "enter" | "mod-enter") {
+        settings.send_key = "enter".into();
+    }
+    if !matches!(settings.terminal_cursor_style.as_str(), "bar" | "block" | "underline") {
+        settings.terminal_cursor_style = "bar".into();
+    }
     let saved = state.store.save_settings(&settings)?;
     state.broadcast(ServerEvent::SettingsUpdated {
         settings: saved.clone(),
@@ -1400,9 +1414,14 @@ async fn exec_ssh_host(
     Json(req): Json<SshExecRequest>,
 ) -> Result<Json<SshExecResult>, ApiError> {
     let host = state.store.get_ssh_host(&id)?;
-    let timeout = req
-        .timeout_secs
-        .map(|s| Duration::from_secs(s.clamp(1, 900)));
+    let default_timeout = state
+        .store
+        .get_settings()
+        .map(|s| s.ssh_default_timeout_secs)
+        .unwrap_or(60);
+    let timeout = Some(Duration::from_secs(
+        req.timeout_secs.unwrap_or(default_timeout).clamp(1, 900),
+    ));
     let (res, fp) = star_workspace::ssh::exec_command(
         &host,
         &req.command,

@@ -161,8 +161,14 @@ export function mountPalette() {
       { group: 'Actions', icon: 'layout-sidebar-right', label: state.ui.infoCard ? 'Hide workspace info' : 'Show workspace info', run: () => toggleUI('infoCard') },
       { group: 'Actions', icon: 'folder-open', label: `Open in ${fileManagerName()}`, run: () => openExplorer(contextCwd()) },
       { group: 'Actions', icon: 'settings', label: 'Settings', run: () => openSettings('general') },
-      { group: 'Actions', icon: 'palette', label: 'Appearance & backgrounds', run: () => openSettings('appearance') },
-      { group: 'Actions', icon: 'cpu', label: 'Providers & models', run: () => openSettings('providers') },
+      { group: 'Actions', icon: 'palette', label: 'Settings: Appearance & backgrounds', run: () => openSettings('appearance') },
+      { group: 'Actions', icon: 'message', label: 'Settings: Chat & composer', run: () => openSettings('chat') },
+      { group: 'Actions', icon: 'file-diff', label: 'Settings: Diffs & Git', run: () => openSettings('diffs') },
+      { group: 'Actions', icon: 'terminal-2', label: 'Settings: Terminal', run: () => openSettings('terminal') },
+      { group: 'Actions', icon: 'cpu', label: 'Settings: Providers & models', run: () => openSettings('providers') },
+      { group: 'Actions', icon: 'shield-lock', label: 'Settings: Defaults & safety', run: () => openSettings('agents') },
+      { group: 'Actions', icon: 'server', label: 'Settings: SSH & remote', run: () => openSettings('connections') },
+      { group: 'Actions', icon: 'adjustments', label: 'Settings: Maintenance & backup', run: () => openSettings('maintenance') },
       ...HUB_ITEMS.map((item) => ({
         group: 'Workspace',
         iconHtml: HUB_ICONS[item.id],
@@ -179,7 +185,22 @@ export function mountPalette() {
       const p = t.projectId ? projectById(t.projectId) : null
       list.push({ group: 'Threads', icon: t.status === 'settled' ? 'archive' : 'message', label: t.title || 'Untitled thread', hint: `${p ? p.name + ' · ' : ''}${relTime(t.updatedAt)}`, run: () => openThread(t.id) })
     }
-    for (const p of state.projects) {
+    const orderedProjects = state.projects.slice()
+    const pOrder = state.settings?.projectOrder || 'recent'
+    if (pOrder === 'name') {
+      orderedProjects.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+    } else if (pOrder === 'created') {
+      orderedProjects.sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0))
+    } else {
+      const latestFor = (p) => {
+        const ts = state.threads
+          .filter((t) => t.projectId === p.id)
+          .reduce((m, t) => Math.max(m, Date.parse(t.updatedAt) || 0), 0)
+        return ts || Date.parse(p.createdAt || 0) || 0
+      }
+      orderedProjects.sort((a, b) => latestFor(b) - latestFor(a))
+    }
+    for (const p of orderedProjects) {
       list.push({ group: 'Projects', icon: 'folder', label: p.name, hint: 'New thread', run: () => newThread(p.id) })
     }
     for (const p of state.providers) {

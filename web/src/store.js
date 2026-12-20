@@ -6,6 +6,7 @@ const listeners = new Map()
 
 export const EFFORTS = ['Low', 'Medium', 'High', 'Extra']
 export const PERMISSION_MODES = ['supervised', 'auto-accept-edits', 'full-access']
+export const ALL_SIDEBAR_NAV_IDS = ['prs', 'scheduled', 'ideas', 'skills', 'connectors', 'ssh']
 export const PERMISSION_LABEL = {
   supervised: 'Supervised',
   'auto-accept-edits': 'Auto-accept edits',
@@ -229,6 +230,9 @@ export function applySnapshot(snap) {
   state.providers = snap.providers || []
   state.sshHosts = snap.sshHosts || []
   state.settings = snap.settings || state.settings
+  if (state.settings && typeof state.settings.confirmDeleteThread === 'boolean') {
+    state.ui.confirmDeleteThread = state.settings.confirmDeleteThread
+  }
   sortThreads()
   state.booted = true
   emit('host', state.host)
@@ -293,6 +297,9 @@ export function applyServerEvent(ev) {
 
     case 'settings_updated':
       state.settings = ev.settings
+      if (state.settings && typeof state.settings.confirmDeleteThread === 'boolean') {
+        state.ui.confirmDeleteThread = state.settings.confirmDeleteThread
+      }
       emit('settings')
       break
 

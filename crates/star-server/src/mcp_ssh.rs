@@ -166,10 +166,15 @@ async fn call_tool(state: &AppState, name: &str, args: &Value) -> Value {
             };
             let cwd = str_arg("cwd");
             let use_sudo = args.get("sudo").and_then(Value::as_bool).unwrap_or(false);
+            let default_timeout = state
+                .store
+                .get_settings()
+                .map(|s| s.ssh_default_timeout_secs)
+                .unwrap_or(DEFAULT_TIMEOUT_SECS);
             let secs = args
                 .get("timeout_secs")
                 .and_then(Value::as_u64)
-                .unwrap_or(DEFAULT_TIMEOUT_SECS)
+                .unwrap_or(default_timeout)
                 .clamp(1, MAX_TIMEOUT_SECS);
             match star_workspace::ssh::exec_command(
                 &host,

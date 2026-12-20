@@ -54,7 +54,7 @@ export async function navigate(route, { push = true } = {}) {
     state.activeThreadId = null
     state.detail = null
     state.detailLoading = false
-    state.draft.createWorktree = false
+    state.draft.createWorktree = !!state.settings?.defaultWorktree
     emit('route', route)
     emit('active')
     emit('composer:focus')
@@ -202,11 +202,17 @@ export async function renameThread(id, title) {
 }
 
 export async function deleteThread(id) {
-  if (state.ui.confirmDeleteThread) {
+  const shouldConfirm = state.settings
+    ? state.settings.confirmDeleteThread !== false
+    : state.ui.confirmDeleteThread !== false
+  if (shouldConfirm) {
     const t = threadById(id)
     const { confirmed, neverAsk } = await confirmDeleteThreadModal(t)
     if (!confirmed) return
-    if (neverAsk) setConfirmDeleteThread(false)
+    if (neverAsk) {
+      setConfirmDeleteThread(false)
+      saveSettings({ confirmDeleteThread: false })
+    }
   }
   try {
     await api.deleteThread(id)

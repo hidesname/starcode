@@ -18,6 +18,7 @@ import { mountHubView, HUB_META } from './components/hubView.js'
 import { mountContextMenu, closeContextMenu, hasContextMenu } from './components/contextMenu.js'
 import { closeTopModal, hasModal } from './components/modal.js'
 import { applyAppearance, applySidebarGlass } from './backgrounds.js'
+import { syncEmailBlurGlobal } from './components/authFlowModal.js'
 
 const $id = (id) => document.getElementById(id)
 
@@ -44,9 +45,49 @@ function writeHash(route) {
   if (location.hash !== hash) history.replaceState(null, '', hash)
 }
 
-function applyMotion() {
-  document.documentElement.classList.toggle('reduced', !!state.settings?.reducedMotion)
-  applyAppearance(state.settings)
+function applySettingsPreferences() {
+  const s = state.settings
+  const doc = document.documentElement
+  doc.classList.toggle('reduced', !!s?.reducedMotion)
+  doc.classList.toggle('compact', !!s?.compactDensity)
+  doc.classList.toggle('diff-wrap', !!s?.diffWrapLines)
+  const chatPx = Number.isFinite(s?.chatFontSize) ? Math.max(13, Math.min(18, s.chatFontSize)) : 15
+  doc.style.setProperty('--chat-font-size', `${chatPx}px`)
+  applyAppearance(s)
+  syncEmailBlurGlobal()
+}
+
+function notifyThreadEvent(threadId, kind, fallbackMsg) {
+  const s = state.settings
+  const t = threadById(threadId)
+  const title = t?.title || 'Thread'
+  const isCurrent = state.route.type === 'thread' && state.activeThreadId === threadId
+  const hidden = document.hidden
+
+  if (s?.inAppNotifications !== false && (!isCurrent || hidden)) {
+    const msg = kind === 'error'
+      ? `“${title}” encountered an error`
+      : kind === 'approval'
+        ? `Approval needed in “${title}”`
+        : `“${title}” finished`
+    toast(msg || fallbackMsg, kind === 'error' ? 'error' : kind === 'approval' ? 'info' : 'ok', 4200)
+  }
+
+  if (s?.desktopNotifications && hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    const heading = kind === 'error'
+      ? 'Star Code — Run failed'
+      : kind === 'approval'
+        ? 'Star Code — Approval needed'
+        : 'Star Code — Run finished'
+    try {
+      const n = new Notification(heading, { body: title, tag: `sc-${kind}-${threadId}` })
+      n.onclick = () => {
+        try { window.focus() } catch { /* ignore */ }
+        if (threadById(threadId)) navigate({ type: 'thread', id: threadId })
+        n.close()
+      }
+    } catch { /* ignore */ }
+  }
 }
 
 function syncDocumentTitle() {
@@ -228,6 +269,21 @@ function bindSocket() {
       return
     }
     applyServerEvent(ev)
+    if (ev.type === 'run_finished') {
+      notifyThreadEvent(ev.thread_id, 'done', 'Run finished')
+      if (
+        state.settings?.autoOpenDiffOnFinish &&
+        ev.thread_id === state.activeThreadId &&
+        !state.ui.diffDrawer
+      ) {
+        const t = threadById(ev.thread_id)
+        if (t && (t.projectId || t.worktreePath)) setUI({ diffDrawer: true })
+      }
+    } else if (ev.type === 'run_error') {
+      notifyThreadEvent(ev.thread_id, 'error', 'Run failed')
+    } else if (ev.type === 'approval_updated' && ev.approval?.state === 'pending') {
+      notifyThreadEvent(ev.approval.threadId, 'approval', 'Approval needed')
+    }
     if (pendingReload && (ev.type === 'run_finished' || ev.type === 'run_error')) {
       pendingReload = false
       setTimeout(() => location.reload(), 120)
@@ -255,7 +311,7 @@ async function boot() {
   const refs = mount()
   bindKeys(refs)
 
-  on('settings', applyMotion)
+  on('settings', applySettingsPreferences)
   on('route', (r) => { writeHash(r); syncDocumentTitle() })
   on('active', syncDocumentTitle)
   on('active:summary', syncDocumentTitle)
@@ -272,7 +328,7 @@ async function boot() {
     }
   }
 
-  applyMotion()
+  applySettingsPreferences()
   const initial = parseHash()
   if (initial && initial.type === 'thread' && (!state.booted || threadById(initial.id))) {
     navigate(initial)

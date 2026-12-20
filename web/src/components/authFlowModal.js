@@ -11,21 +11,40 @@ import { providerLogoHtml } from '../modelLogos.js'
 import { OFFICIAL_PROVIDERS } from '../providerCatalog.js'
 
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g
-const revealedEmails = new Set()
+const toggledEmails = new Set()
+let lastBlurDefault = null
+
+function blurByDefault() {
+  return state.settings ? state.settings.blurEmails !== false : true
+}
 
 export function isEmailRevealed(email) {
-  return revealedEmails.has(String(email || '').trim().toLowerCase())
+  const key = String(email || '').trim().toLowerCase()
+  const toggled = toggledEmails.has(key)
+  return blurByDefault() ? toggled : !toggled
 }
 
 export function toggleEmailReveal(email) {
   const key = String(email || '').trim().toLowerCase()
   if (!key) return false
-  if (revealedEmails.has(key)) {
-    revealedEmails.delete(key)
-    return false
+  if (toggledEmails.has(key)) toggledEmails.delete(key)
+  else toggledEmails.add(key)
+  return isEmailRevealed(key)
+}
+
+export function syncEmailBlurGlobal() {
+  const next = blurByDefault()
+  if (lastBlurDefault !== null && lastBlurDefault !== next) {
+    toggledEmails.clear()
   }
-  revealedEmails.add(key)
-  return true
+  lastBlurDefault = next
+  document.querySelectorAll('[data-email-toggle]').forEach((node) => {
+    const email = node.dataset.emailToggle
+    const revealed = isEmailRevealed(email)
+    node.classList.toggle('is-revealed', revealed)
+    node.setAttribute('aria-pressed', String(revealed))
+    node.setAttribute('title', revealed ? 'Click to blur email' : 'Click to reveal email')
+  })
 }
 
 export function emailBlurHtml(email) {

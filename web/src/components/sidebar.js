@@ -2,7 +2,7 @@
 // capsule, search, add project / new thread, project groups with threads,
 // Settled section and bottom utility icons.
 
-import { state, on, setUI, canBack, canForward, projectById } from '../store.js'
+import { state, on, setUI, canBack, canForward, projectById, ALL_SIDEBAR_NAV_IDS } from '../store.js'
 import {
   goBack, goForward, newThread, openThread, openHub, deleteThread, settleThread, reopenThread,
   deleteProject, toggleCollapsed, openSettings, toggleUI,
@@ -95,10 +95,15 @@ export function mountSidebar(root) {
       }
       case 'project-delete':
         e.stopPropagation()
-        if (armed(btn)) deleteProject(btn.closest('[data-pid]').dataset.pid)
+        if (state.settings?.confirmDeleteProject === false || armed(btn)) {
+          deleteProject(btn.closest('[data-pid]').dataset.pid)
+        }
         break
       case 'open-thread': openThread(id); break
-      case 'thread-settle': e.stopPropagation(); settleThread(id); break
+      case 'thread-settle':
+        e.stopPropagation()
+        if (!state.settings?.confirmSettleThread || armed(btn)) settleThread(id)
+        break
       case 'thread-reopen': e.stopPropagation(); reopenThread(id); break
       case 'thread-delete':
         e.stopPropagation()
@@ -126,11 +131,12 @@ export function mountSidebar(root) {
 
   function threadRow(t, settled = false) {
     const active = t.id === state.activeThreadId
+    const showTimes = state.settings?.showTimestamps !== false
     let meta
     if (t.status === 'running') meta = '<span class="thread-time shimmer-text">Working</span>'
     else if (t.status === 'waiting-approval' || t.pendingApprovals > 0) meta = '<span class="pill-pending">Approval</span>'
     else if (t.status === 'error') meta = `<span class="thread-time err">Error</span>`
-    else meta = `<span class="thread-time" data-time="${esc(t.updatedAt)}">${relTime(t.updatedAt)}</span>`
+    else meta = showTimes ? `<span class="thread-time" data-time="${esc(t.updatedAt)}">${relTime(t.updatedAt)}</span>` : ''
     const actions = settled
       ? `<button type="button" class="icon-btn xs" data-act="thread-reopen" title="Reopen" aria-label="Reopen thread">${icon('arrow-back-up')}</button>`
       : `<button type="button" class="icon-btn xs" data-act="thread-settle" title="Settle" aria-label="Settle thread">${icon('archive')}</button>`
@@ -153,10 +159,35 @@ export function mountSidebar(root) {
 
   function renderHubNav() {
     const activeHub = state.route.type === 'hub' ? state.route.hub : null
+    const navEl = root.querySelector('[data-hub-nav]')
+    const visible = new Set(
+      Array.isArray(state.settings?.sidebarNavItems) ? state.settings.sidebarNavItems : ALL_SIDEBAR_NAV_IDS,
+    )
+    let shown = 0
     for (const btn of root.querySelectorAll('[data-hub-nav] [data-hub]')) {
+      const keep = visible.has(btn.dataset.hub)
+      btn.classList.toggle('hidden', !keep)
+      if (keep) shown++
       const on = btn.dataset.hub === activeHub
       btn.classList.toggle('active', on)
       btn.setAttribute('aria-current', on ? 'page' : 'false')
+    }
+    if (navEl) navEl.classList.toggle('hidden', shown === 0)
+  }
+
+  function sortProjectGroups(groups) {
+    const order = state.settings?.projectOrder || 'recent'
+    if (order === 'name') {
+      groups.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+    } else if (order === 'created') {
+      groups.sort((a, b) => Date.parse(b.project?.createdAt || 0) - Date.parse(a.project?.createdAt || 0))
+    } else {
+      // recent: sort by most recent thread updatedAt (fallback to project createdAt)
+      const latest = (g) => {
+        const ts = g.threads.length ? Math.max(...g.threads.map((t) => Date.parse(t.updatedAt) || 0)) : 0
+        return ts || Date.parse(g.project?.createdAt || 0) || 0
+      }
+      groups.sort((a, b) => latest(b) - latest(a))
     }
   }
 
@@ -168,6 +199,11 @@ export function mountSidebar(root) {
     const cur = currentProjectId()
     const match = (t) => !q || (t.title || '').toLowerCase().includes(q)
 
+    const workingOn = !q && state.settings?.workingSection !== false
+    const workingThreads = workingOn
+      ? open.filter((t) => t.status === 'running' || t.status === 'waiting-approval' || t.pendingApprovals > 0)
+      : []
+
     const groups = state.projects.map((p) => ({
       id: p.id,
       project: p,
@@ -176,12 +212,30 @@ export function mountSidebar(root) {
       threads: open.filter((t) => t.projectId === p.id),
       nameMatch: !q || p.name.toLowerCase().includes(q) || (p.path || '').toLowerCase().includes(q),
     }))
+    sortProjectGroups(groups)
     const orphan = open.filter((t) => !t.projectId || !projectById(t.projectId))
     if (orphan.length || !state.projects.length) {
       groups.push({ id: '', project: null, name: 'No project', badge: null, threads: orphan, nameMatch: !q || 'no project'.includes(q) })
     }
 
     let html = ''
+    if (workingThreads.length) {
+      const colW = !!state.ui.collapsed.__working
+      html += `<section class="proj proj-working${colW ? ' collapsed' : ''}" data-pid="__working">
+        <div class="proj-row no-project" data-act="toggle-project" role="button" tabindex="0" aria-expanded="${!colW}">
+          <span class="proj-tile">${icon('bolt')}</span>
+          <span class="proj-name truncate">Working</span>
+          <span class="sb-count">${workingThreads.length}</span>
+          ${icon('chevron-down', 'proj-chev')}
+        </div>
+        <div class="proj-threads">
+          <div class="proj-threads-inner">
+            ${workingThreads.map((t) => threadRow(t)).join('')}
+          </div>
+        </div>
+      </section>`
+    }
+
     let shown = 0
     for (const g of groups) {
       const threads = g.nameMatch && q ? g.threads : g.threads.filter(match)
@@ -217,16 +271,21 @@ export function mountSidebar(root) {
     list.innerHTML = html
 
     // Settled section
-    const settledShown = settled.filter(match)
-    const openS = state.ui.settledOpen
-    settledBox.className = openS ? 'settled-open' : ''
-    settledBox.innerHTML = `
-      <button type="button" class="sb-section-head" data-act="toggle-settled" aria-expanded="${openS}">
-        <span class="grow">Settled</span>
-        <span class="sb-count">${settled.length}</span>
-        <span class="sb-chev-orb">${icon('chevron-down')}</span>
-      </button>
-      ${openS ? `<div class="settled-list">${settledShown.length ? settledShown.map((t) => threadRow(t, true)).join('') : '<div class="sb-empty">Nothing settled yet</div>'}</div>` : ''}`
+    if (state.settings?.showSettledSection === false) {
+      settledBox.className = 'hidden'
+      settledBox.innerHTML = ''
+    } else {
+      const settledShown = settled.filter(match)
+      const openS = state.ui.settledOpen
+      settledBox.className = openS ? 'settled-open' : ''
+      settledBox.innerHTML = `
+        <button type="button" class="sb-section-head" data-act="toggle-settled" aria-expanded="${openS}">
+          <span class="grow">Settled</span>
+          <span class="sb-count">${settled.length}</span>
+          <span class="sb-chev-orb">${icon('chevron-down')}</span>
+        </button>
+        ${openS ? `<div class="settled-list">${settledShown.length ? settledShown.map((t) => threadRow(t, true)).join('') : '<div class="sb-empty">Nothing settled yet</div>'}</div>` : ''}`
+    }
   }
 
   function renderHistory() {
@@ -247,6 +306,7 @@ export function mountSidebar(root) {
   on('projects', render)
   on('threads', render)
   on('route', render)
+  on('settings', render)
   on('ui', (patch) => {
     if ('search' in patch || 'settledOpen' in patch) {
       render()

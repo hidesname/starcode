@@ -146,7 +146,15 @@ export function mountComposer({ heroSlot, dockSlot }) {
     frame('ctx-ring', renderContext)
   })
   ta.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+    if (e.isComposing || e.keyCode === 229) return
+    if (e.key !== 'Enter') return
+    const modEnter = state.settings?.sendKey === 'mod-enter'
+    if (modEnter) {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault()
+        submit()
+      }
+    } else if (!e.shiftKey) {
       e.preventDefault()
       submit()
     }
@@ -987,9 +995,13 @@ export function mountComposer({ heroSlot, dockSlot }) {
     stopBtn.classList.toggle('hidden', !running)
     sendBtn.classList.toggle('hidden', running)
     sendBtn.disabled = !ta.value.trim() || state.sending || running
+    sendBtn.title = state.settings?.sendKey === 'mod-enter' ? 'Send (Ctrl+Enter)' : 'Send (Enter)'
   }
 
   function renderControls() {
+    const showCtx = state.settings?.showContextRing !== false
+    ctxBtn.classList.toggle('hidden', !showCtx)
+    if (!showCtx) hideContextPop(true)
     const sel = composerSelection()
     const prov = sel ? providerById(sel.providerId) : null
     const model = sel ? modelOf(sel) : null
@@ -1046,7 +1058,13 @@ export function mountComposer({ heroSlot, dockSlot }) {
   on('active', renderControls)
   on('active:summary', renderControls)
   on('providers', renderControls)
-  on('settings', renderControls)
+  on('settings', () => {
+    if (state.route.type === 'new' && !ta.value.trim()) {
+      state.draft.createWorktree = !!state.settings?.defaultWorktree
+      renderChips()
+    }
+    renderControls()
+  })
   on('draft', renderControls)
   on('message:add', () => frame('ctx-ring', renderContext))
   on('message:update', () => frame('ctx-ring', renderContext))
