@@ -189,15 +189,14 @@ export function defaultSelection() {
   const s = state.settings
   if (s && s.defaultProviderId) {
     const p = providerById(s.defaultProviderId)
-    if (p && p.enabled) {
-      const modelId = p.models.some((m) => m.id === s.defaultModelId) ? s.defaultModelId : (p.models[0]?.id || s.defaultModelId)
+    if (p && p.enabled && p.models.length) {
+      const modelId = p.models.some((m) => m.id === s.defaultModelId) ? s.defaultModelId : p.models[0].id
       return { providerId: p.id, modelId, effort: s.defaultEffort || 'High' }
     }
   }
   const p = state.providers.find((x) => x.enabled && x.available && x.models.length) ||
     state.providers.find((x) => x.enabled && x.models.length)
   if (p) return { providerId: p.id, modelId: p.models[0].id, effort: p.models[0].defaultEffort || s?.defaultEffort || 'High' }
-  if (s) return { providerId: s.defaultProviderId, modelId: s.defaultModelId, effort: s.defaultEffort || 'High' }
   return null
 }
 

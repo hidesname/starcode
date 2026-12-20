@@ -605,6 +605,10 @@ export function mountComposer({ heroSlot, dockSlot }) {
   }
 
   function openModelPicker(anchor) {
+    if (!state.providers.length) {
+      openSettings('providers')
+      return
+    }
     const sel = composerSelection()
     const providers = state.providers.filter((p) => p.enabled)
     const box = el(`
@@ -1393,7 +1397,9 @@ export function mountComposer({ heroSlot, dockSlot }) {
     const sel = composerSelection()
     const prov = sel ? providerById(sel.providerId) : null
     const model = sel ? modelOf(sel) : null
-    mcModel.querySelector('.mc-logo').innerHTML = modelLogoHtml(sel?.modelId, model?.label || sel?.modelId, prov)
+    mcModel.querySelector('.mc-logo').innerHTML = sel
+      ? modelLogoHtml(sel.modelId, model?.label || sel.modelId, prov)
+      : icon('sparkles')
     mcModel.querySelector('.label').textContent = modelLabel(sel)
     if (prov) {
       const bill = billingMeta(prov.billingSource)
@@ -1404,7 +1410,8 @@ export function mountComposer({ heroSlot, dockSlot }) {
     } else {
       mcModel.title = t('composer.model.choose')
     }
-    mcEffort.textContent = effortDisplay(sel?.effort || 'High')
+    mcEffort.classList.toggle('hidden', !sel)
+    mcEffort.textContent = sel ? effortDisplay(sel.effort || 'High') : ''
     const perm = composerPermission()
     const fullLabel = PERMISSION_LABEL[perm] || perm
     const shortLabel = PERMISSION_SHORT_KEYS[perm] ? t(PERMISSION_SHORT_KEYS[perm]) : fullLabel

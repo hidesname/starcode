@@ -317,14 +317,24 @@ pub async fn start_server(opts: ServerOptions) -> anyhow::Result<RunningServer> 
     let url = format!("http://{addr}");
     state.set_server_origin(url.clone());
 
-    // Pre-register Star Code's loopback `star-ssh` MCP server in Antigravity CLI (if installed)
-    // so CLI turns immediately discover Star Code's saved SSH tools without waiting.
-    let agy_ep = state.ssh_mcp_endpoint();
-    tokio::spawn(async move {
-        if let Some(resolved) = star_providers::resolve_command("agy") {
-            star_providers::sync_agy_ssh_mcp(&resolved, &agy_ep).await;
-        }
-    });
+    // Pre-register Star Code's loopback `star-ssh` MCP server in Antigravity CLI only when the
+    // user has actually added & enabled an Antigravity provider (avoid unnecessary CLI spawns at startup).
+    let has_antigravity = state
+        .store
+        .list_providers()
+        .map(|list| {
+            list.iter()
+                .any(|p| p.enabled && p.kind == star_protocol::ProviderKind::AntigravityCli)
+        })
+        .unwrap_or(false);
+    if has_antigravity {
+        let agy_ep = state.ssh_mcp_endpoint();
+        tokio::spawn(async move {
+            if let Some(resolved) = star_providers::resolve_command("agy") {
+                star_providers::sync_agy_ssh_mcp(&resolved, &agy_ep).await;
+            }
+        });
+    }
 
     info!(
         "Star Code daemon listening on {} (web: {}, db: {})",
@@ -467,7 +477,7 @@ mod tests {
 
         let (status, boot) = send_json(&app, "GET", "/api/bootstrap", None).await;
         assert_eq!(status, StatusCode::OK);
-        assert!(boot["providers"].as_array().unwrap().len() >= 8);
+        assert!(boot["providers"].as_array().unwrap().is_empty());
 
         // Add a custom OpenAI-compatible provider with a secret key and verify it is redacted.
         let (status, created) = send_json(
@@ -689,17 +699,46 @@ mod tests {
 
         let dir = std::env::temp_dir().join(format!("star-auth-api-{}", uuid::Uuid::new_v4()));
         let store = Arc::new(StarStore::in_memory().unwrap());
+        // Add OpenRouter & Gemini explicitly (fresh installs start with zero auto-seeded providers).
+        let _ = store
+            .upsert_provider(&star_protocol::UpsertProviderRequest {
+                id: Some("openrouter".into()),
+                name: "OpenRouter".into(),
+                kind: star_protocol::ProviderKind::OpenaiCompatible,
+                enabled: true,
+                base_url: Some("https://openrouter.ai/api/v1".into()),
+                api_key: None,
+                command: None,
+                args: vec![],
+                headers: None,
+                models: vec![],
+            })
+            .unwrap();
+        let _ = store
+            .upsert_provider(&star_protocol::UpsertProviderRequest {
+                id: Some("gemini".into()),
+                name: "Google Gemini".into(),
+                kind: star_protocol::ProviderKind::Gemini,
+                enabled: false,
+                base_url: Some("https://generativelanguage.googleapis.com".into()),
+                api_key: None,
+                command: None,
+                args: vec![],
+                headers: None,
+                models: vec![],
+            })
+            .unwrap();
         let state = AppState::with_data_dir(store.clone(), resolve_web_dir(), dir.clone());
         let app = build_app(state.clone());
 
-        // 1. Default providers expose declarative auth methods and honest billing sources.
+        // 1. Added providers expose declarative auth methods and honest billing sources.
         let (st, providers) = send_json(&app, "GET", "/api/providers", None).await;
         assert_eq!(st, StatusCode::OK);
         let list = providers.as_array().unwrap();
-        let openrouter = list.iter().find(|p| p["id"] == "openrouter").expect("openrouter seeded");
+        let openrouter = list.iter().find(|p| p["id"] == "openrouter").expect("openrouter added");
         assert!(openrouter["authMethods"].as_array().unwrap().iter().any(|m| m["id"] == "oauth-pkce"));
         assert!(openrouter["authMethods"].as_array().unwrap().iter().any(|m| m["id"] == "manual-code"));
-        let gemini = list.iter().find(|p| p["id"] == "gemini").expect("gemini seeded");
+        let gemini = list.iter().find(|p| p["id"] == "gemini").expect("gemini added");
         assert!(gemini["authLimitation"].as_str().unwrap().contains("Google"));
 
         // 2. Start OpenRouter manual PKCE flow -> returns S256 authUrl, acceptsManualCode, expiresAt.
@@ -857,6 +896,20 @@ mod tests {
         });
 
         let store = Arc::new(StarStore::in_memory().unwrap());
+        let _ = store
+            .upsert_provider(&star_protocol::UpsertProviderRequest {
+                id: Some("openrouter".into()),
+                name: "OpenRouter".into(),
+                kind: star_protocol::ProviderKind::OpenaiCompatible,
+                enabled: true,
+                base_url: Some("https://openrouter.ai/api/v1".into()),
+                api_key: None,
+                command: None,
+                args: vec![],
+                headers: None,
+                models: vec![],
+            })
+            .unwrap();
         let state = AppState::with_data_dir(store.clone(), resolve_web_dir(), std::env::temp_dir());
         let now = chrono::Utc::now().to_rfc3339();
         let soon = (chrono::Utc::now() + chrono::Duration::seconds(30)).to_rfc3339();

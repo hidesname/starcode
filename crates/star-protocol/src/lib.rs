@@ -917,8 +917,8 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            default_provider_id: "claude-cli".into(),
-            default_model_id: "claude-sonnet-4-6".into(),
+            default_provider_id: String::new(),
+            default_model_id: String::new(),
             default_effort: "High".into(),
             default_permission_mode: PermissionMode::Supervised,
             reduced_motion: false,

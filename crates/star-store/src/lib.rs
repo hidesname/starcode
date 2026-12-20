@@ -297,7 +297,7 @@ impl StarStore {
         ensure_project_columns(&conn)?;
         ensure_message_columns(&conn)?;
         ensure_checkpoint_columns(&conn)?;
-        let prev_version: i64 = conn
+        let _prev_version: i64 = conn
             .query_row("SELECT value FROM schema_meta WHERE key = 'version'", [], |r| r.get::<_, String>(0))
             .optional()?
             .and_then(|v| v.parse::<i64>().ok())
@@ -308,10 +308,6 @@ impl StarStore {
             params![SCHEMA_VERSION.to_string()],
         )?;
         let store = Self { conn: Mutex::new(conn), vault };
-        store.seed_default_providers()?;
-        if prev_version > 0 && prev_version < 2 {
-            store.migrate_v2_add_antigravity()?;
-        }
         let _ = store.migrate_legacy_provider_keys_to_vault();
         Ok(store)
     }
@@ -345,41 +341,6 @@ impl StarStore {
         // A poisoned lock only means another thread panicked mid-call; SQLite itself is
         // still consistent (statements are atomic), so keep going.
         self.conn.lock().unwrap_or_else(|p| p.into_inner())
-    }
-
-    // ------------------------------------------------------------------ seeding
-
-    fn seed_default_providers(&self) -> Result<()> {
-        let conn = self.conn();
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM providers", [], |r| r.get(0))?;
-        if count > 0 {
-            return Ok(());
-        }
-        let tx = conn.unchecked_transaction()?;
-        for (order, p) in default_providers().iter().enumerate() {
-            insert_provider(&tx, p, order as i64)?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// One-time migration for existing v1 databases: add the built-in Antigravity CLI provider
-    /// near the top of the provider list if not already present.
-    fn migrate_v2_add_antigravity(&self) -> Result<()> {
-        let conn = self.conn();
-        let exists: Option<i64> = conn
-            .query_row("SELECT 1 FROM providers WHERE id = 'antigravity-cli'", [], |r| r.get(0))
-            .optional()?;
-        if exists.is_some() {
-            return Ok(());
-        }
-        if let Some(agy) = default_providers().into_iter().find(|p| p.id == "antigravity-cli") {
-            let tx = conn.unchecked_transaction()?;
-            tx.execute("UPDATE providers SET sort_order = sort_order + 1 WHERE sort_order >= 3", [])?;
-            insert_provider(&tx, &agy, 3)?;
-            tx.commit()?;
-        }
-        Ok(())
     }
 
     // ------------------------------------------------------------------ projects

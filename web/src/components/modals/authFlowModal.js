@@ -3,7 +3,7 @@
 // Manual Authorization Code entry, Official CLI subscription sign-in, and
 // verified API keys, plus shared Billing Badge & Connected Account Card helpers.
 
-import { state, on, providerById } from '../../core/store.js'
+import { state, on, emit, providerById } from '../../core/store.js'
 import { api } from '../../core/api.js'
 import { icon, esc, el, copyText, toast } from '../../core/util.js'
 import {
@@ -359,6 +359,35 @@ export function openAuthFlowModal(provider, opts = {}) {
     // Anthropic API -> Claude Code CLI, OpenAI API -> Codex CLI).
     if (m.redirectProviderId) {
       let target = providerById(m.redirectProviderId)
+      if (!target) {
+        const entry = OFFICIAL_PROVIDERS.find((x) => x.slug === m.redirectProviderId)
+        if (entry) {
+          busy = true
+          render()
+          try {
+            target = await api.upsertProvider({
+              id: entry.slug,
+              name: entry.name,
+              kind: entry.kind,
+              enabled: true,
+              baseUrl: entry.baseUrl || null,
+              apiKey: null,
+              command: entry.command || null,
+              args: entry.args || [],
+              models: entry.models || [],
+            })
+            state.providers = await api.providers()
+            emit('providers')
+            target = providerById(target.id) || target
+          } catch (err) {
+            localError = err.message || String(err)
+            busy = false
+            render()
+            return
+          }
+          busy = false
+        }
+      }
       if (!target) {
         toast(t('auth.toast.companionMissing', { id: bidi(m.redirectProviderId) }), 'warn')
         return

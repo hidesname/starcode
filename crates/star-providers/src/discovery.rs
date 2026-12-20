@@ -209,6 +209,18 @@ pub(crate) fn unwrap_cmd_shim(shim: &Path) -> Option<ResolvedCommand> {
     if ext == "exe" {
         return Some(ResolvedCommand { program: target_path, prefix_args: vec![], found_at: shim.to_path_buf() });
     }
+    // Some npm CLIs (notably `@openai/codex/bin/codex.js`) are thin Node wrappers that spawn a
+    // native `.exe` without `windowsHide: true`, which flashes an empty CMD window on Windows
+    // when invoked from a GUI app. Resolve straight to the native `.exe` when present.
+    if ext == "js" || ext == "mjs" || ext == "cjs" {
+        if let Some(native_exe) = unwrap_native_js_launcher(&target_path) {
+            return Some(ResolvedCommand {
+                program: native_exe,
+                prefix_args: vec![],
+                found_at: shim.to_path_buf(),
+            });
+        }
+    }
     let node = [dir.join("node.exe"), dir.join("node")]
         .into_iter()
         .find(|p| p.is_file())
@@ -218,6 +230,51 @@ pub(crate) fn unwrap_cmd_shim(shim: &Path) -> Option<ResolvedCommand> {
         prefix_args: vec![target_path.to_string_lossy().to_string()],
         found_at: shim.to_path_buf(),
     })
+}
+
+/// Resolve known Node.js launcher scripts (such as `@openai/codex/bin/codex.js`) directly to
+/// their bundled native Windows `.exe` so we avoid spawning `node.exe` as a console middleman.
+fn unwrap_native_js_launcher(script_path: &Path) -> Option<PathBuf> {
+    let file_name = script_path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    if file_name == "codex.js" {
+        let pkg_root = script_path.parent()?.parent()?;
+        let (pkg_name, triple) = if cfg!(target_arch = "aarch64") {
+            ("codex-win32-arm64", "aarch64-pc-windows-msvc")
+        } else {
+            ("codex-win32-x64", "x86_64-pc-windows-msvc")
+        };
+        let candidates = [
+            pkg_root
+                .join("node_modules")
+                .join("@openai")
+                .join(pkg_name)
+                .join("vendor")
+                .join(triple)
+                .join("bin")
+                .join("codex.exe"),
+            pkg_root
+                .parent()
+                .map(|p| {
+                    p.join(pkg_name)
+                        .join("vendor")
+                        .join(triple)
+                        .join("bin")
+                        .join("codex.exe")
+                })
+                .unwrap_or_default(),
+            pkg_root
+                .join("vendor")
+                .join(triple)
+                .join("bin")
+                .join("codex.exe"),
+        ];
+        for cand in candidates {
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    None
 }
 
 /// Extract the relative script/binary path from shim text (`"%dp0%\..."` / `"%~dp0\..."`).

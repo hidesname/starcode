@@ -61,38 +61,15 @@ fn upsert(id: Option<&str>, name: &str, key: Option<&str>) -> UpsertProviderRequ
 }
 
 #[test]
-fn seeds_default_providers_once() {
+fn fresh_store_starts_without_auto_seeded_providers() {
     let s = store();
-    let providers = s.list_providers().unwrap();
-    let ids: Vec<_> = providers.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(
-        ids,
-        [
-            "claude-cli",
-            "codex-cli",
-            "opencode-cli",
-            "antigravity-cli",
-            "openai-compatible",
-            "openrouter",
-            "ollama",
-            "anthropic",
-            "gemini"
-        ]
-    );
-    let ollama = s.get_provider("ollama").unwrap();
-    assert!(ollama.enabled);
-    assert_eq!(ollama.base_url.as_deref(), Some("http://127.0.0.1:11434/v1"));
-    assert_eq!(ollama.name, "Ollama (Local)");
-    let anthropic = s.get_provider("anthropic").unwrap();
-    assert_eq!(anthropic.kind, ProviderKind::Anthropic);
-    assert!(!anthropic.enabled);
-    assert_eq!(s.get_provider("openrouter").unwrap().models.len(), 3);
-    assert_eq!(s.get_provider("claude-cli").unwrap().command.as_deref(), Some("claude"));
-    assert_eq!(s.get_provider("gemini").unwrap().models[1].id, "gemini-2.5-flash");
+    assert!(s.list_providers().unwrap().is_empty());
 
-    // Re-seeding is a no-op.
-    s.seed_default_providers().unwrap();
-    assert_eq!(s.list_providers().unwrap().len(), 9);
+    // Preset definitions remain available via default_providers() helper.
+    let presets = default_providers();
+    assert!(presets.iter().any(|p| p.id == "claude-cli"));
+    assert!(presets.iter().any(|p| p.id == "antigravity-cli"));
+    assert!(presets.iter().any(|p| p.id == "openrouter"));
 }
 
 #[test]
@@ -106,13 +83,27 @@ fn file_store_persists_and_uses_wal() {
         let fk: i64 = s.conn().query_row("PRAGMA foreign_keys", [], |r| r.get(0)).unwrap();
         assert_eq!(fk, 1);
         project(&s);
-        s.delete_provider("gemini").unwrap();
+        s.upsert_provider(&UpsertProviderRequest {
+            id: Some("my-openrouter".into()),
+            name: "OpenRouter".into(),
+            kind: ProviderKind::OpenaiCompatible,
+            enabled: true,
+            base_url: Some("https://openrouter.ai/api/v1".into()),
+            api_key: None,
+            command: None,
+            args: vec![],
+            headers: None,
+            models: vec![],
+        })
+        .unwrap();
     }
     {
         let s = StarStore::open(&path).unwrap();
         assert_eq!(s.list_projects().unwrap().len(), 1);
-        // Not re-seeded because the table is non-empty.
-        assert_eq!(s.list_providers().unwrap().len(), 8);
+        // Only the explicitly added provider is persisted across restarts.
+        let provs = s.list_providers().unwrap();
+        assert_eq!(provs.len(), 1);
+        assert_eq!(provs[0].id, "my-openrouter");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -434,19 +425,25 @@ fn upsert_provider_create_update_preserves_key() {
     let u = s.upsert_provider(&upsert(Some("my-groq"), "Groq", Some("sk-new"))).unwrap();
     assert_eq!(u.api_key.as_deref(), Some("sk-new"));
 
-    // Updating a seeded provider: enabling openrouter with a key.
+    // Adding an explicit provider id (openrouter) with a key, then updating preserves its slot.
     let mut or = upsert(Some("openrouter"), "OpenRouter", Some("or-key"));
     or.base_url = Some("https://openrouter.ai/api/v1".into());
     let u = s.upsert_provider(&or).unwrap();
     assert!(u.enabled);
     assert_eq!(u.api_key.as_deref(), Some("or-key"));
-    // Ordering preserved: seeded provider stays in its slot.
-    assert_eq!(s.list_providers().unwrap()[5].id, "openrouter");
+    let slot = s.list_providers().unwrap().iter().position(|p| p.id == "openrouter").unwrap();
 
     // Unknown explicit id creates with that id.
     let u = s.upsert_provider(&upsert(Some("custom-x"), "Custom X", None)).unwrap();
     assert_eq!(u.id, "custom-x");
     assert_eq!(s.list_providers().unwrap().last().unwrap().id, "custom-x");
+
+    // Re-updating openrouter keeps its original slot.
+    let mut or2 = upsert(Some("openrouter"), "OpenRouter Pro", None);
+    or2.base_url = Some("https://openrouter.ai/api/v1".into());
+    let u2 = s.upsert_provider(&or2).unwrap();
+    assert_eq!(u2.api_key.as_deref(), Some("or-key"));
+    assert_eq!(s.list_providers().unwrap()[slot].id, "openrouter");
 
     assert!(s.upsert_provider(&upsert(None, "  ", None)).is_err());
 
@@ -485,7 +482,8 @@ fn upsert_provider_roundtrips_json_fields() {
 fn settings_default_and_save() {
     let s = store();
     let d = s.get_settings().unwrap();
-    assert_eq!(d.default_provider_id, "claude-cli");
+    assert_eq!(d.default_provider_id, "");
+    assert_eq!(d.default_model_id, "");
     let mut changed = d.clone();
     changed.reduced_motion = true;
     changed.default_effort = "Low".into();

@@ -334,6 +334,33 @@ fn find_and_unwrap_shims() {
         std::fs::write(dir.join("native.exe"), "").unwrap();
         let n = discovery::find_executable_in("native", std::slice::from_ref(&dir)).unwrap();
         assert_eq!(discovery::resolve_found(n.clone()), ResolvedCommand::direct(n));
+
+        // `@openai/codex/bin/codex.js` resolves directly to its native `codex.exe` binary
+        // so Windows never flashes an empty CMD window via Node's child_process.spawn.
+        let codex_bin = dir.join("node_modules").join("@openai").join("codex").join("bin");
+        let codex_native_dir = dir
+            .join("node_modules")
+            .join("@openai")
+            .join("codex")
+            .join("node_modules")
+            .join("@openai")
+            .join("codex-win32-x64")
+            .join("vendor")
+            .join("x86_64-pc-windows-msvc")
+            .join("bin");
+        std::fs::create_dir_all(&codex_bin).unwrap();
+        std::fs::create_dir_all(&codex_native_dir).unwrap();
+        std::fs::write(codex_bin.join("codex.js"), "// launcher").unwrap();
+        std::fs::write(codex_native_dir.join("codex.exe"), "").unwrap();
+        std::fs::write(
+            dir.join("codex.cmd"),
+            "@\"%~dp0\\node.exe\" \"%~dp0\\node_modules\\@openai\\codex\\bin\\codex.js\" %*\r\n",
+        )
+        .unwrap();
+        let codex_found = discovery::find_executable_in("codex", std::slice::from_ref(&dir)).unwrap();
+        let codex_resolved = discovery::resolve_found(codex_found);
+        assert!(codex_resolved.program.ends_with("codex.exe"));
+        assert!(codex_resolved.prefix_args.is_empty());
     }
     #[cfg(unix)]
     {

@@ -3,7 +3,7 @@
 ; 100% compatible with Star Code's built-in 1-click GitHub auto-updater).
 
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.2.1"
 #endif
 
 #ifndef StageDir
