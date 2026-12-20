@@ -42,18 +42,18 @@ const kindInfo = (k) => PROVIDER_KINDS.find((x) => x.value === k) || PROVIDER_KI
 const isHttp = (k) => !!kindInfo(k).http
 
 const TABS = [
-  { id: 'general', label: 'General', icon: 'settings', group: '' },
-  { id: 'appearance', label: 'Appearance', icon: 'palette', group: '' },
-  { id: 'chat', label: 'Chat', icon: 'message', group: '' },
-  { id: 'diffs', label: 'Diffs & Git', icon: 'file-diff', group: '' },
-  { id: 'terminal', label: 'Terminal', icon: 'terminal-2', group: '' },
-  { id: 'shortcuts', label: 'Keybindings', icon: 'command', group: '' },
-  { id: 'providers', label: 'Providers', icon: 'cpu', group: 'Agents' },
-  { id: 'agents', label: 'Defaults & safety', icon: 'shield-lock', group: 'Agents' },
-  { id: 'projects', label: 'Projects', icon: 'folder', group: 'Code' },
-  { id: 'connections', label: 'SSH & remote', icon: 'server', group: 'Code' },
-  { id: 'maintenance', label: 'Maintenance', icon: 'adjustments', group: '__foot__' },
-  { id: 'about', label: 'About', icon: 'info-circle', group: '__foot__' },
+  { id: 'general', label: 'General', icon: 'settings', badge: 'slate', group: '' },
+  { id: 'appearance', label: 'Appearance', icon: 'palette', badge: 'indigo', group: '' },
+  { id: 'chat', label: 'Chat', icon: 'message', badge: 'blue', group: '' },
+  { id: 'diffs', label: 'Diffs & Git', icon: 'file-diff', badge: 'teal', group: '' },
+  { id: 'terminal', label: 'Terminal', icon: 'terminal-2', badge: 'graphite', group: '' },
+  { id: 'shortcuts', label: 'Keybindings', icon: 'command', badge: 'green', group: '' },
+  { id: 'providers', label: 'Providers', icon: 'cpu', badge: 'violet', group: 'Agents' },
+  { id: 'agents', label: 'Defaults & safety', icon: 'shield-lock', badge: 'amber', group: 'Agents' },
+  { id: 'projects', label: 'Projects', icon: 'folder', badge: 'orange', group: 'Code' },
+  { id: 'connections', label: 'SSH & remote', icon: 'server', badge: 'cyan', group: 'Code' },
+  { id: 'maintenance', label: 'Maintenance', icon: 'adjustments', badge: 'rose', group: 'App' },
+  { id: 'about', label: 'About', icon: 'info-circle', badge: 'sky', group: 'App' },
 ]
 
 const PROJECT_ORDER_OPTIONS = [
@@ -286,34 +286,24 @@ export function mountSettings() {
 
     shell = el(`<div class="settings">
       <aside class="set-nav">
+        <div class="set-nav-head">Settings</div>
         <label class="set-search">
           ${icon('search')}
           <input type="search" placeholder="Search" aria-label="Search settings" autocomplete="off" spellcheck="false" />
           <kbd class="set-search-kbd" aria-hidden="true">/</kbd>
         </label>
         <div class="set-nav-scroll" data-nav></div>
-        <div class="set-nav-foot">
-          <img class="set-nav-mark" src="/assets/starsides.svg" alt="" width="18" height="18" />
-          <span class="truncate">${esc(state.host?.hostname || 'Star Code')}</span>
-          <span class="set-conn-dot ${state.connection === 'online' ? 'ok' : ''}" title="${state.connection === 'online' ? 'Daemon connected' : 'Offline'}"></span>
-        </div>
       </aside>
       <section class="set-pane">
         <div class="set-top">
-          <div class="set-top-left">
-            <div class="capsule" role="group" aria-label="Settings history">
-              <button type="button" data-hist="-1" aria-label="Back">${icon('chevron-left')}</button>
-              <span class="sep"></span>
-              <button type="button" data-hist="1" aria-label="Forward">${icon('chevron-right')}</button>
-            </div>
-            <div class="set-crumb" aria-label="Breadcrumb">
-              <span class="set-crumb-root">Settings</span>
-              <span class="set-crumb-sep">/</span>
-              <span class="set-crumb-cur" data-crumb-cur></span>
-            </div>
+          <div class="capsule" role="group" aria-label="Settings history">
+            <button type="button" data-hist="-1" aria-label="Back">${icon('chevron-left')}</button>
+            <span class="sep"></span>
+            <button type="button" data-hist="1" aria-label="Forward">${icon('chevron-right')}</button>
           </div>
+          <div class="set-top-title" data-crumb-cur></div>
           <div class="set-top-right">
-            <button type="button" class="btn sm btn-ghost set-restore-btn hidden" data-restore-tab title="Restore default values for this section">${icon('refresh', 'ti-xs')}<span>Restore defaults</span></button>
+            <button type="button" class="btn sm btn-ghost set-restore-btn hidden" data-restore-tab title="Restore default values for this section">${icon('refresh', 'ti-xs')}<span>Reset</span></button>
             <button type="button" class="close-orb" data-close aria-label="Close settings">${icon('x')}</button>
           </div>
         </div>
@@ -446,15 +436,13 @@ export function mountSettings() {
       if (navFilter && !labelMatch && !count) continue
       if (t.group !== group) {
         group = t.group
-        if (group === '__foot__') {
-          html += `<div class="set-nav-sep" role="separator"></div>`
-        } else if (group) {
+        if (group) {
           html += `<div class="set-group-label">${esc(group)}</div>`
         }
       }
       const isActive = !navFilter && state.ui.settingsTab === t.id
       html += `<button type="button" class="set-nav-item${isActive ? ' active' : ''}" data-tab="${t.id}">
-        <span class="set-nav-ic">${icon(t.icon)}</span>
+        <span class="set-badge ${t.badge || 'slate'}">${icon(t.icon)}</span>
         <span class="truncate grow">${esc(t.label)}</span>
         ${navFilter && count ? `<span class="set-nav-count num">${count}</span>` : ''}
       </button>`
@@ -465,12 +453,6 @@ export function mountSettings() {
     const [b, f] = shell.querySelectorAll('[data-hist]')
     b.disabled = nav.index <= 0
     f.disabled = nav.index >= nav.stack.length - 1
-    const footMark = shell.querySelector('.set-nav-foot')
-    if (footMark) {
-      footMark.querySelector('span.truncate').textContent = state.host?.hostname || 'Star Code'
-      const dot = footMark.querySelector('.set-conn-dot')
-      if (dot) dot.className = `set-conn-dot ${state.connection === 'online' ? 'ok' : ''}`
-    }
   }
 
   function renderBody(back = false) {
@@ -491,7 +473,7 @@ export function mountSettings() {
     if (restoreBtn.dataset.armed) {
       delete restoreBtn.dataset.armed
       restoreBtn.classList.remove('is-armed')
-      restoreBtn.innerHTML = `${icon('refresh', 'ti-xs')}<span>Restore defaults</span>`
+      restoreBtn.innerHTML = `${icon('refresh', 'ti-xs')}<span>Reset</span>`
     }
 
     const scroll = body.scrollTop
@@ -541,7 +523,7 @@ export function mountSettings() {
     const tab = state.ui.settingsTab
     const fn = TAB_DEFAULTS[tab]
     if (!fn || !state.settings) return
-    if (!armed(restoreBtn, `${icon('refresh', 'ti-xs')}<span>Confirm restore</span>`)) return
+    if (!armed(restoreBtn, `${icon('refresh', 'ti-xs')}<span>Confirm</span>`)) return
     const patch = fn()
     if (tab === 'appearance') {
       setSidebarGlass({ mode: 'acrylic', tone: 'black', tint: 80 })
@@ -605,7 +587,34 @@ export function mountSettings() {
       ? 'Notifications are blocked by your OS/browser — enable them in system settings first.'
       : 'System alerts when a thread finishes, fails, or needs approval while Star Code is unfocused.'
 
+    const readyProvs = state.providers.filter((p) => p.enabled && p.available).length
     return `
+      <div class="set-card">
+        <button type="button" class="set-row set-link-row" data-jump-tab="providers">
+          <span class="set-row-ic">${icon('cpu')}</span>
+          <div class="grow">
+            <div class="set-row-title">Providers &amp; Models</div>
+            <div class="set-row-sub">${readyProvs} of ${state.providers.length} connected · ${esc(state.host?.hostname || 'Local host')}</div>
+          </div>
+          <span class="set-row-ctl"><span class="set-link-pill">Manage</span>${icon('chevron-right', 'set-row-chev')}</span>
+        </button>
+        <button type="button" class="set-row set-link-row" data-jump-tab="about">
+          <span class="set-row-ic">${icon('info-circle')}</span>
+          <div class="grow"><div class="set-row-title">About</div></div>
+          <span class="set-row-ctl">${icon('chevron-right', 'set-row-chev')}</span>
+        </button>
+        <button type="button" class="set-row set-link-row" data-jump-tab="shortcuts">
+          <span class="set-row-ic">${icon('command')}</span>
+          <div class="grow"><div class="set-row-title">Keyboard shortcuts</div></div>
+          <span class="set-row-ctl">${icon('chevron-right', 'set-row-chev')}</span>
+        </button>
+        <button type="button" class="set-row set-link-row" data-jump-tab="appearance">
+          <span class="set-row-ic">${icon('palette')}</span>
+          <div class="grow"><div class="set-row-title">Appearance &amp; backgrounds</div></div>
+          <span class="set-row-ctl">${icon('chevron-right', 'set-row-chev')}</span>
+        </button>
+      </div>
+
       <h2 class="set-h">Notifications</h2>
       <div class="set-card">
         <div class="set-row" data-setting-key="desktopNotifications">
@@ -1928,6 +1937,12 @@ export function mountSettings() {
 
   function onBodyClick(e) {
     if (handleEmailBlurClick(e)) return
+
+    const jumpTab = e.target.closest('[data-jump-tab]')
+    if (jumpTab) {
+      go(jumpTab.dataset.jumpTab)
+      return
+    }
 
     const jumpBtn = e.target.closest('[data-search-jump]')
     if (jumpBtn) {
