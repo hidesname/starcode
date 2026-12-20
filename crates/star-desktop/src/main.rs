@@ -428,6 +428,12 @@ fn main() -> anyhow::Result<()> {
                     window.set_visible(true);
                     window.set_focus();
                 }
+                let now_max = win_chrome::is_maximized(&window);
+                last_maximized = now_max;
+                let _ = webview.evaluate_script(&format!(
+                    "window.__starSyncMaximized && window.__starSyncMaximized({});",
+                    if now_max { "true" } else { "false" }
+                ));
             }
             Event::UserEvent(UserEvent::SetTitle(title)) => {
                 window.set_title(&title);

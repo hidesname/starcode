@@ -656,7 +656,7 @@
 /* Toasts */
 .toasts {
   position: fixed;
-  top: 12px;
+  top: 18px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 300;
@@ -889,7 +889,7 @@
 
 /* Custom frameless desktop chrome */
 .drag-region { user-select: none; -webkit-user-select: none; }
-html.is-desktop .topbar { padding-right: 10px; }
+html.is-desktop .topbar { padding-right: 7px; }
 .win-sep {
   width: 1px;
   height: 15px;
@@ -908,7 +908,7 @@ html.is-desktop .topbar { padding-right: 10px; }
 .win-btn {
   width: 34px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: var(--win-btn-r, 9px);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -950,17 +950,24 @@ html.is-desktop .topbar { padding-right: 10px; }
   gap: 6px;
 }
 
-/* Frameless 8-way resize borders (hidden when maximized) */
+/* Frameless 8-way resize borders (hidden when maximized; full top-right reach clear of inset window buttons) */
 .win-resize { position: fixed; z-index: 400; }
-.win-resize-n { top: 0; left: 8px; right: 128px; height: 4px; cursor: ns-resize; }
-.win-resize-s { bottom: 0; left: 8px; right: 8px; height: 5px; cursor: ns-resize; }
-.win-resize-w { left: 0; top: 8px; bottom: 8px; width: 5px; cursor: ew-resize; }
-.win-resize-e { right: 0; top: 44px; bottom: 8px; width: 5px; cursor: ew-resize; }
-.win-resize-nw { top: 0; left: 0; width: 8px; height: 8px; cursor: nwse-resize; }
-.win-resize-ne { top: 0; right: 0; width: 6px; height: 6px; cursor: nesw-resize; }
-.win-resize-sw { bottom: 0; left: 0; width: 8px; height: 8px; cursor: nesw-resize; }
-.win-resize-se { bottom: 0; right: 0; width: 10px; height: 10px; cursor: nwse-resize; }
+.win-resize-n { top: 0; left: 10px; right: 10px; height: 5px; cursor: ns-resize; }
+.win-resize-s { bottom: 0; left: 10px; right: 10px; height: 5px; cursor: ns-resize; }
+.win-resize-w { left: 0; top: 10px; bottom: 10px; width: 5px; cursor: ew-resize; }
+.win-resize-e { right: 0; top: 10px; bottom: 10px; width: 5px; cursor: ew-resize; }
+.win-resize-nw { top: 0; left: 0; width: 10px; height: 10px; cursor: nwse-resize; }
+.win-resize-ne { top: 0; right: 0; width: 10px; height: 10px; cursor: nesw-resize; }
+.win-resize-sw { bottom: 0; left: 0; width: 10px; height: 10px; cursor: nesw-resize; }
+.win-resize-se { bottom: 0; right: 0; width: 12px; height: 12px; cursor: nwse-resize; }
 html.is-maximized .win-resize-layer { display: none; }
+
+/* Keep inner scrollbars clear of the floating canvas's rounded bottom-right corner */
+.chat-scroll::-webkit-scrollbar-track,
+.hub-view::-webkit-scrollbar-track,
+.drawer-body::-webkit-scrollbar-track {
+  margin-bottom: 10px;
+}
 
 /* ═════════════ Chat thread (open canvas) ═════════════ */
 .turn { display: flex; flex-direction: column; min-width: 0; animation: unfold 260ms var(--ease) both; }
@@ -1957,9 +1964,10 @@ html.is-maximized .win-resize-layer { display: none; }
 
 /* ═════════════ Info card (top-right floating) ═════════════ */
 .ic {
+  pointer-events: auto;
   width: var(--info-w);
   max-width: calc(100vw - 20px);
-  max-height: calc(100vh - 80px);
+  max-height: 100%;
   overflow-y: auto;
   border-radius: 20px;
   background: var(--surface-modal);
@@ -2037,7 +2045,8 @@ button.ic-row:hover { background: #1c1c1c; color: var(--text-strong); }
 /* ═════════════ Drawers ═════════════ */
 .drawer-right {
   background: var(--surface-dialog);
-  box-shadow: -18px 0 40px rgb(0 0 0 / 45%);
+  border-top-left-radius: 12px;
+  box-shadow: inset 1px 0 0 var(--hairline-color), inset 0 1px 0 var(--hairline-color), -18px 0 40px rgb(0 0 0 / 45%);
   display: flex;
   flex-direction: column;
   animation: slide-in-right 280ms var(--ease) both;
@@ -2222,7 +2231,7 @@ body.resizing-term .term-resizer::after { background: #ffffff30; }
 }
 .term-pane {
   position: absolute;
-  inset: 6px 10px 8px 14px;
+  inset: 6px 12px 10px 14px;
   display: none;
 }
 .term-pane.active { display: block; }

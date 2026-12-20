@@ -91,11 +91,17 @@ export function mountTerminalDrawer(root) {
     return tabs.find((t) => t.id === activeId) || null
   }
 
+  const maxDrawerHeight = () => {
+    const parentH = root.parentElement?.clientHeight || innerHeight
+    return Math.max(220, Math.min(Math.round(parentH * 0.78), parentH - 110))
+  }
+
   function applyHeight() {
+    const cap = maxDrawerHeight()
     if (expanded) {
-      root.style.height = `${Math.round(innerHeight * 0.68)}px`
+      root.style.height = `${Math.min(cap, Math.round((root.parentElement?.clientHeight || innerHeight) * 0.68))}px`
     } else {
-      root.style.height = `${drawerHeight}px`
+      root.style.height = `${clamp(drawerHeight, 170, cap)}px`
     }
     expandBtn.classList.toggle('is-expanded', expanded)
     expandBtn.title = expanded ? 'Restore height' : 'Expand height'
@@ -485,7 +491,7 @@ export function mountTerminalDrawer(root) {
     const startH = root.getBoundingClientRect().height
     document.body.classList.add('resizing-term')
     const onMove = (mv) => {
-      const next = clamp(Math.round(startH + (startY - mv.clientY)), 170, Math.round(innerHeight * 0.78))
+      const next = clamp(Math.round(startH + (startY - mv.clientY)), 170, maxDrawerHeight())
       drawerHeight = next
       root.style.height = `${next}px`
       fitActive()

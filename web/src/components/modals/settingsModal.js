@@ -151,7 +151,7 @@ const SETTINGS_INDEX = [
   { tab: 'appearance', key: 'compactDensity', section: 'Typography & density', title: 'Interface density', sub: 'Switch between comfortable and compact sidebar & chat spacing', keywords: 'compact dense spacing rows' },
   { tab: 'appearance', key: 'reducedMotion', section: 'Typography & density', title: 'Reduced motion', sub: 'Turn off transitions, animations, and shimmer effects', keywords: 'animation accessibility motion' },
   { tab: 'appearance', key: 'blurEmails', section: 'Privacy', title: 'Blur email addresses', sub: 'Mask emails across Providers, Accounts, and Usage until clicked', keywords: 'privacy hide mask email stream' },
-  { tab: 'appearance', key: 'sidebarGlass', section: 'Sidebar translucency', title: 'Sidebar glass effect', sub: 'Windows Acrylic / Mica frosted translucency and tint opacity', keywords: 'acrylic mica glass blur tint wallpaper' },
+  { tab: 'appearance', key: 'sidebarGlass', section: 'Window frame & sidebar glass', title: 'Window frame glass effect', sub: 'Windows Acrylic / Mica frosted translucency and tint opacity', keywords: 'acrylic mica glass blur tint wallpaper window frame sidebar' },
   { tab: 'appearance', key: 'backgroundPreset', section: 'Background', title: 'Workspace background & presets', sub: 'Atmospheric presets, placement, intensity, or custom image upload', keywords: 'wallpaper theme nebula image upload custom' },
   // Chat
   { tab: 'chat', key: 'sendKey', section: 'Composer', title: 'Send shortcut', sub: 'Choose Enter or Ctrl+Enter to submit messages', keywords: 'enter ctrl shift submit newline composer' },
@@ -824,13 +824,13 @@ export function mountSettings() {
         </div>
       </div>
 
-      <h2 class="set-h">Sidebar translucency</h2>
-      <p class="set-desc">Let your desktop wallpaper softly shine through the sidebar with native Windows frosted glass while keeping the workspace crisp.</p>
+      <h2 class="set-h">Window frame &amp; sidebar glass</h2>
+      <p class="set-desc">Let your desktop wallpaper softly shine through the outer window frame and sidebar with native Windows frosted glass while keeping the floating workspace crisp.</p>
       <div class="set-card" data-setting-key="sidebarGlass">
         <div class="set-row">
-          <div class="grow"><div class="set-row-title">Glass effect</div><div class="set-row-sub">Acrylic blurs behind the window; Mica tints with your wallpaper</div></div>
+          <div class="grow"><div class="set-row-title">Glass effect</div><div class="set-row-sub">Acrylic blurs behind the window frame; Mica tints with your wallpaper</div></div>
           <div class="set-row-ctl">
-            <div class="seg" role="group" aria-label="Sidebar glass effect">
+            <div class="seg" role="group" aria-label="Window frame glass effect">
               ${SIDEBAR_GLASS_MODES.map((m) => `<button type="button" data-glass-mode="${m.id}" aria-pressed="${glass.mode === m.id}">${esc(m.label)}</button>`).join('')}
             </div>
           </div>
@@ -839,7 +839,7 @@ export function mountSettings() {
           <div class="set-row">
             <div class="grow"><div class="set-row-title">Glass tint</div><div class="set-row-sub">Smoked black, dark charcoal, or graphite</div></div>
             <div class="set-row-ctl">
-              <div class="seg" role="group" aria-label="Sidebar glass tint">
+              <div class="seg" role="group" aria-label="Window frame glass tint">
                 ${SIDEBAR_GLASS_TONES.map((t) => `<button type="button" data-glass-tone="${t.id}" aria-pressed="${glass.tone === t.id}">${esc(t.label)}</button>`).join('')}
               </div>
             </div>
@@ -847,7 +847,7 @@ export function mountSettings() {
           <div class="set-row">
             <div class="grow"><div class="set-row-title">Tint opacity</div><div class="set-row-sub">Lower lets more background through; higher makes it darker</div></div>
             <div class="set-row-ctl bg-slider-ctl">
-              <input type="range" class="bg-slider" data-glass-tint min="25" max="94" step="1" value="${glass.tint}" aria-label="Sidebar tint opacity" />
+              <input type="range" class="bg-slider" data-glass-tint min="25" max="94" step="1" value="${glass.tint}" aria-label="Window frame tint opacity" />
               <span class="bg-slider-val num" data-glass-tint-val>${glass.tint}%</span>
             </div>
           </div>` : ''}
@@ -1833,7 +1833,7 @@ export function mountSettings() {
         <div class="set-row">
           <div class="grow">
             <div class="set-row-title">Export settings</div>
-            <div class="set-row-sub">Download current preferences and sidebar glass config as JSON.</div>
+            <div class="set-row-sub">Download current preferences and window glass config as JSON.</div>
           </div>
           <div class="set-row-ctl">
             <button type="button" class="btn sm btn-quiet" data-maint="export">${icon('download')}Export JSON</button>
@@ -1856,7 +1856,7 @@ export function mountSettings() {
         <div class="set-row">
           <div class="grow">
             <div class="set-row-title">Reset local UI layout</div>
-            <div class="set-row-sub">Expand all collapsed project groups and reset saved terminal drawer height and sidebar glass.</div>
+            <div class="set-row-sub">Expand all collapsed project groups and reset saved terminal drawer height and window glass.</div>
           </div>
           <div class="set-row-ctl">
             <button type="button" class="btn sm btn-quiet" data-maint="reset-ui">Reset layout</button>

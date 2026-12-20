@@ -5,35 +5,46 @@
   width: 100vw;
   height: 100vh;
   height: 100dvh;
-  background: var(--canvas);
+  position: relative;
+  overflow: hidden;
+  background: var(--shell-bg);
+  transition: background 180ms var(--ease);
 }
 
-/* ───────────── Sidebar (full height, #0b0b0b / frosted glass on desktop) ───────────── */
+/* ───────────── Sidebar (seamless inside the #0b0b0b / frosted glass outer shell) ───────────── */
 .sidebar {
   flex: 0 0 var(--sidebar-w);
   width: var(--sidebar-w);
   height: 100%;
-  background: var(--surface-recessed);
-  box-shadow: inset -1px 0 0 #ffffff0b;
+  background: transparent;
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   min-height: 0;
   position: relative;
-  overflow: hidden;
-  z-index: 5;
+  overflow: visible;
+  z-index: 2;
   transition: background 180ms var(--ease);
 }
 
-/* Native Windows 11 Acrylic / Mica frosted translucency behind the sidebar */
+/* Native Windows 11 Acrylic / Mica frosted translucency across the entire outer shell */
 html.is-desktop.sb-glass,
-html.is-desktop.sb-glass body,
-html.is-desktop.sb-glass .app {
+html.is-desktop.sb-glass body {
   background: transparent !important;
 }
 
+html.is-desktop.sb-glass {
+  --shell-border: rgb(255 255 255 / 8%);
+  --shell-shadow: 0 8px 28px rgb(0 0 0 / 48%), 0 1px 3px rgb(0 0 0 / 35%);
+}
+
+html.is-desktop.sb-glass .app {
+  background: rgb(var(--sb-glass-rgb, 2 2 3) / var(--sb-glass-alpha, 80%)) !important;
+}
+
 html.is-desktop.sb-glass .sidebar {
-  background: rgb(var(--sb-glass-rgb, 2 2 3) / var(--sb-glass-alpha, 80%));
-  box-shadow: inset -1px 0 0 rgb(255 255 255 / 7%);
+  background: transparent;
+  box-shadow: none;
   --text-secondary: #86868f;
   --text-muted: #63636b;
 }
@@ -53,6 +64,9 @@ html.is-desktop.sb-glass .sidebar .proj-row:hover,
 html.is-desktop.sb-glass .sidebar .sb-utility .icon-btn:hover {
   background: rgb(255 255 255 / 8%);
 }
+html.is-desktop.sb-glass .sidebar .proj-row.current {
+  background: rgb(255 255 255 / 9%);
+}
 html.is-desktop.sb-glass .sidebar .sb-nav-item.active,
 html.is-desktop.sb-glass .sidebar .thread-row.active {
   background: rgb(255 255 255 / 13%);
@@ -65,25 +79,46 @@ html.is-desktop.sb-glass .sidebar .sb-section-head:hover {
   position: absolute;
   top: 0;
   left: 0;
-  right: 0;
-  height: 148px;
+  right: -36px;
+  height: 156px;
   pointer-events: none;
   z-index: 0;
   opacity: 0;
   transition: opacity 280ms var(--ease);
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 76%) 46%, transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 76%) 46%, transparent 100%);
+  -webkit-mask-image:
+    linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 76%) 46%, transparent 100%),
+    linear-gradient(to right, #000 0%, #000 calc(100% - 48px), transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 76%) 46%, transparent 100%),
+    linear-gradient(to right, #000 0%, #000 calc(100% - 48px), transparent 100%);
+  mask-composite: intersect;
 }
-html[data-bg-placement="sidebar-full"] .sb-bg-layer,
-html[data-bg-placement="workspace"] .sb-bg-layer {
+html[data-bg-placement="sidebar-full"] .sb-bg-layer {
   height: 100%;
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 55%) 55%, rgb(0 0 0 / 28%) 100%);
-  mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 55%) 55%, rgb(0 0 0 / 28%) 100%);
+  -webkit-mask-image:
+    linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 55%) 55%, rgb(0 0 0 / 28%) 100%),
+    linear-gradient(to right, #000 0%, #000 calc(100% - 48px), transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 55%) 55%, rgb(0 0 0 / 28%) 100%),
+    linear-gradient(to right, #000 0%, #000 calc(100% - 48px), transparent 100%);
+  mask-composite: intersect;
+}
+html[data-bg-placement="workspace"] .sb-bg-layer {
+  right: auto;
+  width: 100vw;
+  height: 100%;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 60%) 55%, rgb(0 0 0 / 26%) 100%);
+  -webkit-mask-composite: source-over;
+  mask-image: linear-gradient(to bottom, #000 0%, rgb(0 0 0 / 60%) 55%, rgb(0 0 0 / 26%) 100%);
+  mask-composite: add;
 }
 
 .app-bg-layer {
   position: absolute;
   inset: 0;
+  border-radius: inherit;
   pointer-events: none;
   z-index: 0;
   opacity: 0;
@@ -97,8 +132,8 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  height: 48px;
-  padding: 0 12px;
+  height: calc(var(--topbar-h) + var(--shell-inset));
+  padding: var(--shell-inset) 12px 0;
   flex: none;
   z-index: 2;
 }
@@ -106,7 +141,7 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
 .sb-brand {
   position: absolute;
   left: 50%;
-  top: 50%;
+  top: calc(50% + var(--shell-inset) / 2);
   transform: translate(-50%, -50%);
   width: 24px;
   height: 24px;
@@ -217,7 +252,7 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
   position: relative;
   z-index: 2;
   flex: none;
-  padding: 6px 10px 10px;
+  padding: 6px 10px max(10px, var(--shell-inset));
 }
 
 .sb-utility {
@@ -256,26 +291,48 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
 }
 .sb-utility .conn-note:empty { display: none; }
 
-/* ───────────── Main column ───────────── */
+/* ───────────── Main floating rounded workspace canvas ───────────── */
 .main {
   flex: 1 1 auto;
   min-width: 0;
-  height: 100%;
+  min-height: 0;
+  height: calc(100% - var(--shell-inset) * 2);
+  margin: var(--shell-inset) var(--shell-inset) var(--shell-inset) 0;
   display: flex;
   flex-direction: column;
   position: relative;
+  z-index: 4;
   background: var(--canvas);
+  border-radius: var(--shell-radius);
+  overflow: hidden;
+  isolation: isolate;
+  box-shadow: 0 0 0 1px var(--shell-border), var(--shell-shadow);
+}
+
+/* Specular top catch-light on the floating dark sheet in Windows glass mode */
+html.is-desktop.sb-glass .main::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 50;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 6%);
+}
+
+.app.sb-collapsed .main {
+  margin-left: var(--shell-inset);
 }
 
 .topbar {
   position: relative;
   z-index: 20;
   flex: none;
-  height: 48px;
+  height: var(--topbar-h);
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 14px 0 20px;
+  padding: 0 8px 0 18px;
 }
 
 .stage {
@@ -421,9 +478,11 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
 /* Info card floats top-right of the stage */
 .info-card {
   position: absolute;
-  top: 8px;
-  right: 20px;
+  top: 6px;
+  right: 12px;
+  bottom: 8px;
   z-index: 26;
+  pointer-events: none;
 }
 
 /* ───────────── Responsive ───────────── */
@@ -432,26 +491,55 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
 }
 
 @media (max-width: 860px) {
-  :root { --sidebar-w: 236px; }
+  :root {
+    --sidebar-w: 236px;
+    --shell-inset: 8px;
+    --shell-radius: 14px;
+    --win-btn-r: 7px;
+  }
   .app.sb-collapsed .sidebar { display: none; }
 }
 
 @media (max-width: 680px) {
+  :root {
+    --shell-inset: 0px;
+    --shell-radius: 0px;
+    --topbar-h: 48px;
+    --win-btn-r: 9px;
+  }
+  .main,
+  .app.sb-collapsed .main {
+    margin: 0;
+    height: 100%;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  html.is-desktop.sb-glass .main::after { display: none; }
   .sidebar {
     position: fixed;
     inset: 0 auto 0 0;
+    z-index: 50;
     width: min(300px, 86vw);
+    background: var(--surface-recessed);
+    overflow: hidden;
     transform: translateX(-102%);
     transition: transform 260ms var(--ease);
-    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0%);
+    box-shadow: inset -1px 0 0 #ffffff0b, 0 0 0 100vmax rgb(0 0 0 / 0%);
+  }
+  .sb-bg-layer,
+  html[data-bg-placement="sidebar-full"] .sb-bg-layer,
+  html[data-bg-placement="workspace"] .sb-bg-layer {
+    right: 0;
+    width: auto;
   }
   html.is-desktop.sb-glass .sidebar {
-    background: rgb(11 11 11 / 88%);
+    background: rgb(11 11 11 / 90%);
+    -webkit-backdrop-filter: blur(18px);
     backdrop-filter: blur(18px);
   }
   .app.sb-open .sidebar {
     transform: none;
-    box-shadow: 0 0 0 100vmax rgb(0 0 0 / 55%);
+    box-shadow: inset -1px 0 0 #ffffff0b, 0 0 0 100vmax rgb(0 0 0 / 55%);
   }
   .app.sb-collapsed .sidebar { display: flex; }
   .topbar { padding: 0 10px 0 10px; }

@@ -158,6 +158,40 @@ function mountDesktopChrome() {
   bindDragRegion($id('topbar'))
   bindDragRegion(document.querySelector('#sidebar .sb-head'))
 
+  // Also allow dragging / double-clicking the outer frame bezel around the floating main canvas
+  // (critical when maximized so slamming the pointer to y=0 still Aero-Snap drags or restores).
+  const appEl = $id('app')
+  if (appEl) {
+    appEl.addEventListener('dblclick', (e) => {
+      if (e.target !== appEl) return
+      e.preventDefault()
+      window.__starDesktop.toggleMaximize()
+    })
+    appEl.addEventListener('mousedown', (e) => {
+      if (e.target !== appEl || e.button !== 0 || e.detail > 1) return
+      e.preventDefault()
+      const sx = e.screenX
+      const sy = e.screenY
+      let started = false
+      const cleanup = () => {
+        window.removeEventListener('mousemove', onMove, true)
+        window.removeEventListener('mouseup', cleanup, true)
+        window.removeEventListener('blur', cleanup)
+      }
+      const onMove = (mv) => {
+        if (started) return
+        if (Math.hypot(mv.screenX - sx, mv.screenY - sy) >= 4) {
+          started = true
+          cleanup()
+          window.__starDesktop.drag()
+        }
+      }
+      window.addEventListener('mousemove', onMove, true)
+      window.addEventListener('mouseup', cleanup, true)
+      window.addEventListener('blur', cleanup)
+    })
+  }
+
   // 8-direction invisible edge resize handles for the frameless desktop window.
   const edges = ['n', 's', 'e', 'w', 'nw', 'ne', 'sw', 'se']
   const frame = document.createElement('div')

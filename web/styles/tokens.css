@@ -59,6 +59,13 @@
   /* Geometry */
   --sidebar-w: 252px;
   --info-w: 256px;
+  --shell-bg: var(--surface-recessed);
+  --shell-inset: 10px;
+  --shell-radius: 16px;
+  --topbar-h: 44px;
+  --shell-border: rgb(255 255 255 / 5%);
+  --shell-shadow: 0 2px 12px rgb(0 0 0 / 32%);
+  --win-btn-r: 9px;
   --r-sm: 10px;
   --r-md: 12px;
   --r-lg: 16px;
@@ -81,7 +88,7 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  background: var(--canvas);
+  background: var(--shell-bg);
   color: var(--text-body);
 }
 
@@ -92,7 +99,7 @@ html, body {
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
-  background: var(--canvas);
+  background: var(--shell-bg);
 }
 
 body { font-weight: 400; }
