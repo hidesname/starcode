@@ -1092,14 +1092,16 @@ html.is-maximized .win-resize-layer { display: none; }
 .work-live-rows {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 2px 2px 2px 12px;
-  box-shadow: inset 1.5px 0 0 #ffffff12;
-  max-height: 220px;
+  gap: 6px;
+  padding: 8px 6px 8px 8px;
+  border-radius: 14px;
+  background: #0d0d0e;
+  max-height: 260px;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
   touch-action: pan-y;
+  scrollbar-gutter: stable;
 }
 .work-row {
   display: flex;
@@ -1140,12 +1142,10 @@ html.is-maximized .win-resize-layer { display: none; }
 .work-verb { color: #8c8c8c; }
 .work-arg { color: #6e6e6e; }
 
-/* Settled / compressed turn: single quiet gray row ("Worked for 2m 48s ›") over subtle hairline */
+/* Activity timeline toggle ("Working for …" / "Worked for …") with matte scrolling frame */
 .work-summary {
   max-width: 66ch;
-  padding-bottom: 10px;
-  margin-bottom: 2px;
-  box-shadow: inset 0 -1px 0 #ffffff0d;
+  margin-bottom: 4px;
   font-size: 13px;
   color: #888888;
 }
@@ -1176,27 +1176,42 @@ html.is-maximized .win-resize-layer { display: none; }
 .work-summary[open] > summary .work-chev { transform: rotate(90deg); }
 
 .work-body {
-  margin: 8px 0 2px 2px;
-  padding: 2px 0 2px 13px;
-  box-shadow: inset 1.5px 0 0 #ffffff12;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  animation: unfold 180ms var(--ease) both;
-}
-.work-list {
+  margin: 8px 0 2px;
+  padding: 8px 6px 8px 8px;
+  border-radius: 14px;
+  background: #0d0d0e;
+  max-height: 310px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: #28282c transparent;
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+.work-summary:not(.work-live)[open] > .work-body {
+  animation: unfold 180ms var(--ease) both;
+}
+.work-body::-webkit-scrollbar { width: 6px; }
+.work-body::-webkit-scrollbar-track { background: transparent; margin: 6px 0; }
+.work-body::-webkit-scrollbar-thumb { background: #26262a; border-radius: 999px; }
+.work-body::-webkit-scrollbar-thumb:hover { background: #3a3a40; }
+
+.work-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .work-item {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 26px;
-  padding: 2px 8px 2px 4px;
-  margin-left: -4px;
-  border-radius: 8px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: 9px;
   font-size: 12.5px;
   color: #848484;
   cursor: pointer;
@@ -1220,11 +1235,7 @@ html.is-maximized .win-resize-layer { display: none; }
 .work-item.is-running .ti { color: #9a9a9a; animation: pulse-soft 1.2s ease-in-out infinite; }
 
 .work-live-body {
-  max-height: 300px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
+  max-height: 310px;
 }
 
 .work-item-right {
@@ -1306,9 +1317,8 @@ html.is-maximized .win-resize-layer { display: none; }
 .sub-detail {
   margin: 2px 0 6px 24px;
   padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--surface-recessed);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 10px;
+  background: #070708;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1363,7 +1373,7 @@ html.is-maximized .win-resize-layer { display: none; }
   color: #d4d4d4;
 }
 .work-item.is-static { cursor: default; }
-.work-item:not(.is-static):hover, .work-item.open { background: #121212; color: #a8a8a8; }
+.work-item:not(.is-static):hover, .work-item.open { background: #161618; color: #a8a8a8; }
 .work-item .ti { color: #6e6e6e; flex: none; }
 .work-item.is-failed { color: #545454; }
 .work-item.is-failed .ti { color: var(--danger); opacity: .78; }
@@ -1382,13 +1392,14 @@ html.is-maximized .win-resize-layer { display: none; }
 .work-item.is-failed.open .work-arg { color: #5a5a5a; }
 .work-note-detail {
   width: 100%;
-  border-radius: 12px;
-  background: var(--surface-recessed);
-  padding: 10px 14px;
+  border-radius: 10px;
+  background: #070708;
+  margin: 2px 0 4px;
+  padding: 10px 12px;
   font-size: 12.5px;
   line-height: 1.55;
   color: #b4b4b4;
-  max-height: 280px;
+  max-height: 240px;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
@@ -1398,16 +1409,17 @@ html.is-maximized .win-resize-layer { display: none; }
 
 .tool-detail {
   width: 100%;
-  border-radius: 12px;
-  background: var(--surface-recessed);
-  padding: 10px 14px;
+  border-radius: 10px;
+  background: #070708;
+  margin: 2px 0 4px;
+  padding: 10px 12px;
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.55;
   color: #cfcfcf;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 280px;
+  max-height: 240px;
   overflow: auto;
   animation: unfold 200ms var(--ease) both;
 }

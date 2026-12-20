@@ -435,6 +435,10 @@ export function mountChat({ main, scroller, column, heroSub }) {
     if (streaming) {
       const prevLive = slot.querySelector('details.work-live')
       if (prevLive) entry.liveOpen = prevLive.open
+      const prevBody = slot.querySelector('.work-live-body')
+      const prevScrollTop = prevBody ? prevBody.scrollTop : null
+      const wasAtBottom = !prevBody || (prevBody.scrollHeight - prevBody.clientHeight - prevBody.scrollTop < 28)
+
       const liveTitle = Number.isFinite(entry.startedAt)
         ? `Working for ${fmtElapsed(Date.now() - entry.startedAt)}`
         : 'Working'
@@ -446,7 +450,10 @@ export function mountChat({ main, scroller, column, heroSub }) {
         ${rows ? `<div class="work-body work-live-body"><div class="work-list">${rows}</div></div>` : ''}
       </details>`
       const list = slot.querySelector('.work-live-body')
-      if (list && !entry.openStep) list.scrollTop = list.scrollHeight
+      if (list) {
+        if (wasAtBottom && !entry.openStep) list.scrollTop = list.scrollHeight
+        else if (prevScrollTop != null) list.scrollTop = prevScrollTop
+      }
       return
     }
 
@@ -459,14 +466,18 @@ export function mountChat({ main, scroller, column, heroSub }) {
     const label = durText ? `Worked for ${durText}` : 'Worked'
     const body = `<div class="work-list">${steps.map((s) => renderTimelineRow(s, m, entry, false)).filter(Boolean).join('')}</div>`
 
-    // Preserve user's expanded/collapsed toggle across re-renders (collapsed by default once settled!).
+    // Preserve user's expanded/collapsed toggle and scroll offset across re-renders.
     const prevDetails = slot.querySelector('details.work-summary:not(.work-live)')
     if (prevDetails) entry.workOpen = prevDetails.open
+    const prevBody = slot.querySelector('.work-body')
+    const prevScrollTop = prevBody ? prevBody.scrollTop : null
 
     slot.innerHTML = `<details class="work-summary"${entry.workOpen ? ' open' : ''}>
       <summary><span>${esc(label)}</span>${WORK_CHEV}</summary>
       <div class="work-body">${body}</div>
     </details>`
+    const nextBody = slot.querySelector('.work-body')
+    if (nextBody && prevScrollTop != null) nextBody.scrollTop = prevScrollTop
   }
 
   function paintText(m, entry) {
