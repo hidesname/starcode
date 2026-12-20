@@ -52,7 +52,7 @@ jobs:
           body: |
             ### Windows (x64) Downloads
 
-            - **Windows Installer (Recommended):** `StarCode-Setup-x64.exe` — per-user install (no admin required), Start Menu & Desktop shortcuts, and 1-click in-app auto-updates.
+            - **Windows Installer (Recommended):** `StarCode-Setup-x64.exe` — Start Menu & Desktop shortcuts, Administrator elevation by default, and 1-click in-app auto-updates.
             - **Portable Bundle:** `star-code-windows-x64.zip` — extract anywhere and run `Star Code.exe`.
             - **Checksums:** `SHA256SUMS.txt`
 

@@ -663,17 +663,60 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
 }
 
 fn spawn_relaunch(exe: &Path, cwd: &Path, wait_pid: u32) -> bool {
+    let wait_arg = wait_pid.to_string();
     let mut cmd = std::process::Command::new(exe);
-    cmd.current_dir(cwd)
-        .arg("--wait-pid")
-        .arg(wait_pid.to_string());
+    cmd.current_dir(cwd).arg("--wait-pid").arg(&wait_arg);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
     }
-    cmd.spawn().is_ok()
+    match cmd.spawn() {
+        Ok(_) => true,
+        #[cfg(windows)]
+        Err(err) if err.raw_os_error() == Some(740) => {
+            // ERROR_ELEVATION_REQUIRED: caller is unelevated while `Star Code.exe` requests
+            // `requireAdministrator`, so relaunch via ShellExecuteW ("runas") to trigger UAC cleanly.
+            shell_execute_elevated(exe, cwd, &format!("--wait-pid {wait_arg}"))
+        }
+        Err(_) => false,
+    }
+}
+
+#[cfg(windows)]
+fn shell_execute_elevated(exe: &Path, cwd: &Path, args: &str) -> bool {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            hwnd: isize,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+    fn to_wide(s: &OsStr) -> Vec<u16> {
+        s.encode_wide().chain(std::iter::once(0)).collect()
+    }
+    let verb = to_wide(OsStr::new("runas"));
+    let file = to_wide(exe.as_os_str());
+    let params = to_wide(OsStr::new(args));
+    let dir = to_wide(cwd.as_os_str());
+    let rc = unsafe {
+        ShellExecuteW(
+            0,
+            verb.as_ptr(),
+            file.as_ptr(),
+            params.as_ptr(),
+            dir.as_ptr(),
+            1, // SW_SHOWNORMAL
+        )
+    };
+    rc > 32
 }
 
 /// Fetch live GitHub repository + release download statistics directly from GitHub API

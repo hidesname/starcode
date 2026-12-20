@@ -1,9 +1,9 @@
 ; Star Code — Windows x64 Inno Setup 6 Installer
-; Per-user install into %LOCALAPPDATA%\Programs\Star Code (zero UAC required,
-; 100% compatible with Star Code's built-in 1-click GitHub auto-updater).
+; Runs elevated so upgrades can cleanly stop an already-elevated Star Code instance,
+; while preserving the user's install folder (%LOCALAPPDATA%\Programs\Star Code) and data.
 
 #ifndef AppVersion
-  #define AppVersion "0.2.3"
+  #define AppVersion "0.2.4"
 #endif
 
 #ifndef StageDir
@@ -32,8 +32,9 @@ DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
-PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequired=admin
+; Intentional: keep %LOCALAPPDATA%\Programs\Star Code so upgrades preserve existing .star-data
+UsedUserAreasWarning=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
@@ -67,17 +68,29 @@ Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: 
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExeName}"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent shellexec
 
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
 begin
-  { Ensure any running Star Code instance is closed cleanly before replacing files }
+  { Ensure any running (elevated) Star Code instance is closed cleanly before replacing files }
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM "Star Code.exe" /T /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(300);
   Result := '';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+  begin
+    { Remove legacy per-user uninstall entry from <= v0.2.3 so Installed Apps has no duplicate }
+    RegDeleteKeyIncludingSubkeys(
+      HKCU,
+      'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7D84B4A9-3C2D-4C1F-A8B5-9C6E2E8C4D11}_is1'
+    );
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
