@@ -62,7 +62,7 @@ function readBootHint() {
 
 function syncLocaleFromSettings() {
   if (!state.settings) return
-  void setLocale(state.settings.locale || 'auto')
+  void setLocale(state.settings.locale || 'en')
 }
 
 function applySettingsPreferences() {

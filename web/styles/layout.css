@@ -202,7 +202,7 @@ html[data-bg-placement="workspace"] .sb-bg-layer {
   gap: 10px;
   width: 100%;
   min-height: 32px;
-  padding: 4px 10px;
+  padding: 0 10px;
   border-radius: 10px;
   background: transparent;
   color: var(--text-secondary);

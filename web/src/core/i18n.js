@@ -26,7 +26,7 @@ const listeners = new Set()
 const missingKeys = new Set()
 const warnedKeys = new Set()
 
-let preferredLocale = 'auto'
+let preferredLocale = 'en'
 let resolvedLocale = 'en'
 let activeCatalog = en
 let initialized = false
@@ -51,11 +51,12 @@ function warnOnce(id, msg) {
 }
 
 function normalizePref(pref) {
-  if (!pref || typeof pref !== 'string') return 'auto'
+  if (!pref || typeof pref !== 'string') return 'en'
   const clean = pref.trim()
-  if (!clean || clean.toLowerCase() === 'auto') return 'auto'
+  if (!clean) return 'en'
+  if (clean.toLowerCase() === 'auto') return 'auto'
   const match = LOCALE_CODES.find((c) => c.toLowerCase() === clean.toLowerCase())
-  return match || 'auto'
+  return match || 'en'
 }
 
 /**
@@ -206,7 +207,7 @@ export async function initI18n(preferred = 'auto') {
     return effectiveCode
   } catch (err) {
     console.error('[i18n] initI18n failed, falling back to "en":', err)
-    preferredLocale = 'auto'
+    preferredLocale = 'en'
     resolvedLocale = 'en'
     activeCatalog = en
     initialized = true

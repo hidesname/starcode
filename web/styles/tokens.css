@@ -1,4 +1,40 @@
 /* Star Code — Starsides design tokens & base */
+@font-face {
+  font-family: 'Geist Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/assets/fonts/geist-sans-400.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Geist Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/assets/fonts/geist-sans-500.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Geist Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('/assets/fonts/geist-sans-600.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/assets/fonts/jetbrains-mono-400.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/assets/fonts/jetbrains-mono-500.woff2') format('woff2');
+}
+
 :root {
   color-scheme: dark;
   --canvas: #040404;
@@ -81,7 +117,7 @@
   --t-enter: 185ms;
   --t-exit: 110ms;
 
-  --font: 'Helvetica Now Display', 'Helvetica Neue', 'Segoe UI', Arial, sans-serif;
+  --font: 'Helvetica Now Display', 'Helvetica Neue', 'Geist Sans', 'Segoe UI', Arial, sans-serif;
   --mono: 'JetBrains Mono', 'Cascadia Code', 'SF Mono', Consolas, 'Liberation Mono', monospace;
   --font-sans: var(--font);
   --font-mono: var(--mono);

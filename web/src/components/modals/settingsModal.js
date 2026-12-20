@@ -108,10 +108,10 @@ function foldSearch(str) {
 }
 
 function localeCurrentLabel(pref) {
-  if (!pref || pref === 'auto') {
+  if (pref === 'auto') {
     return t('settings.general.language.auto', { detected: getLocaleInfo(resolveAuto()).nativeName })
   }
-  return getLocaleInfo(pref).nativeName
+  return getLocaleInfo(pref || 'en').nativeName
 }
 
 function localeOptions() {
@@ -728,7 +728,7 @@ export function mountSettings() {
           </div>
           <div class="set-row-ctl">
             <button type="button" class="dropdown-btn sm-dd" data-g="locale">
-              <span class="label">${esc(localeCurrentLabel(s.locale || 'auto'))}</span>${icon('chevron-down')}
+              <span class="label">${esc(localeCurrentLabel(s.locale || 'en'))}</span>${icon('chevron-down')}
             </button>
           </div>
         </div>
@@ -2463,10 +2463,10 @@ export function mountSettings() {
       const s = state.settings
 
       if (g === 'locale') {
-        openDropdown(gBtn, localeOptions(), s.locale || 'auto', async (v) => {
-          const prev = state.settings?.locale || 'auto'
+        openDropdown(gBtn, localeOptions(), s.locale || 'en', async (v) => {
+          const prev = state.settings?.locale || 'en'
           await saveSettings({ locale: v })
-          if ((state.settings?.locale || 'auto') === v) {
+          if ((state.settings?.locale || 'en') === v) {
             await setLocale(v)
             if (v !== prev) {
               toast(t('settings.general.language.changed', { name: getLocaleInfo().nativeName }), 'ok', 2800)

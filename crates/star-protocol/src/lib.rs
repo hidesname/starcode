@@ -765,7 +765,7 @@ fn default_update_channel() -> String {
     "stable".into()
 }
 fn default_locale() -> String {
-    "auto".into()
+    "en".into()
 }
 
 /// UI locales accepted by `AppSettings::locale` (`"auto"` = follow the OS / WebView2 language).

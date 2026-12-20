@@ -1,8 +1,10 @@
 target/
+dist/
 .star-data/
 .star-toolchain/
 .star-worktrees/
 /Star Code.exe
+/WebView2Loader.dll
 *.db
 *.db-shm
 *.db-wal

@@ -51,6 +51,17 @@ function Build-And-Sync {
     Copy-Item -Path $builtExe -Destination $appExe -Force
     Write-Host "[Star Code] Updated: $appExe"
 
+    # GNU toolchains dynamically link WebView2Loader.dll; keep it beside Star Code.exe.
+    $wv2Dll = Get-ChildItem -Path (Join-Path $repoRoot "target\$profile\build") -Recurse -Filter "WebView2Loader.dll" -ErrorAction SilentlyContinue |
+        Where-Object { $_.DirectoryName -match '[\\/]x64$' } |
+        Sort-Object LastWriteTimeUtc -Descending |
+        Select-Object -First 1
+    if ($wv2Dll) {
+        $destDll = Join-Path $repoRoot "WebView2Loader.dll"
+        Copy-Item -Path $wv2Dll.FullName -Destination $destDll -Force
+        Write-Host "[Star Code] Synced: $destDll"
+    }
+
     if ($LaunchAfter) {
         Start-Process -FilePath $appExe -WorkingDirectory $repoRoot
         Write-Host "[Star Code] Desktop app launched."

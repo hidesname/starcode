@@ -55,12 +55,13 @@
   overflow: hidden;
   border-radius: 12px;
   background: var(--surface-quiet);
-  min-height: 24px;
+  height: 24px;
   flex: none;
 }
 .capsule > button {
   border-radius: 0;
-  height: 100%;
+  align-self: stretch;
+  height: auto;
   min-width: 26px;
   padding: 0 7px;
   display: inline-flex;
@@ -293,7 +294,7 @@
   box-shadow: inset 0 -1px 0 var(--hairline-color);
 }
 .picker-search {
-  min-height: 34px;
+  height: 34px;
   border-radius: 11px;
   background: #0d0d0d;
   display: flex;
@@ -309,7 +310,8 @@
 .picker-search input {
   flex: 1;
   min-width: 0;
-  height: 100%;
+  align-self: stretch;
+  height: auto;
   font-size: 13px;
   color: var(--text-strong);
 }
@@ -700,7 +702,7 @@
 .sb-search {
   flex: 1;
   min-width: 0;
-  min-height: 32px;
+  height: 32px;
   border-radius: var(--r-md);
   background: var(--surface-modal);
   display: flex;
@@ -711,7 +713,7 @@
   transition: background var(--t-hover) var(--ease);
 }
 .sb-search:focus-within { background: #181818; color: var(--text-secondary); }
-.sb-search input { flex: 1; min-width: 0; height: 100%; font-size: 13px; color: var(--text-strong); }
+.sb-search input { flex: 1; min-width: 0; align-self: stretch; height: auto; font-size: 13px; color: var(--text-strong); }
 .sb-search .ti { width: 14px; height: 14px; }
 
 .proj { margin-bottom: 4px; }
@@ -721,7 +723,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-block: 3px;
+  padding-block: 0;
   padding-inline: 8px 6px;
   cursor: pointer;
   user-select: none;
@@ -798,7 +800,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-block: 3px;
+  padding-block: 0;
   padding-inline: 16px 8px;
   cursor: pointer;
   color: var(--text-secondary);
@@ -821,7 +823,7 @@
 
 .sb-section-head {
   min-height: 34px;
-  padding-block: 3px;
+  padding-block: 0;
   padding-inline: 8px 6px;
   display: flex;
   align-items: center;
@@ -1597,8 +1599,8 @@ html.is-maximized .win-resize-layer { display: none; }
 
 /* Inline permission mode trigger inside composer */
 .perm-btn {
-  min-height: 28px;
-  padding: 3px 9px;
+  height: 28px;
+  padding: 0 9px;
   border-radius: 10px;
   display: inline-flex;
   align-items: center;
@@ -1706,7 +1708,7 @@ html.is-maximized .win-resize-layer { display: none; }
 }
 .model-capsule > button {
   border-radius: 10px;
-  min-height: 28px;
+  height: 28px;
   min-width: 0;
   display: inline-flex;
   align-items: center;
@@ -1720,7 +1722,7 @@ html.is-maximized .win-resize-layer { display: none; }
 .model-capsule > button[aria-expanded="true"] {
   background: rgb(255 255 255 / 7%);
 }
-.mc-model { padding: 3px 9px; color: var(--text-body); min-width: 0; max-width: min(240px, 18em); }
+.mc-model { padding: 0 9px; color: var(--text-body); min-width: 0; max-width: min(240px, 18em); }
 .mc-model:hover, .mc-model[aria-expanded="true"] { color: var(--text-strong); }
 .mc-model .label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .mc-model .ti { width: 14px; height: 14px; color: var(--text-secondary); }
@@ -2295,8 +2297,8 @@ body.resizing-term .term-resizer::after { background: #ffffff30; }
   display: flex;
   flex-direction: column;
 }
-.palette-input { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 18px; color: var(--text-muted); }
-.palette-input input { flex: 1; min-width: 0; height: 100%; font-size: 15px; color: var(--text-strong); }
+.palette-input { display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 18px; color: var(--text-muted); }
+.palette-input input { flex: 1; min-width: 0; align-self: stretch; height: auto; font-size: 15px; color: var(--text-strong); }
 .palette-input kbd, .kbd-hint {
   font: 400 11px/1 var(--font);
   color: var(--text-muted);
@@ -2368,7 +2370,7 @@ body.resizing-term .term-resizer::after { background: #ffffff30; }
   padding-inline-end: 2px;
 }
 .set-search {
-  min-height: 33px;
+  height: 33px;
   border-radius: 999px;
   background: #101010;
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 6%);
@@ -2386,7 +2388,7 @@ body.resizing-term .term-resizer::after { background: #ffffff30; }
   color: var(--text-secondary);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%);
 }
-.set-search input { flex: 1; min-width: 0; height: 100%; font-size: 13px; color: var(--text-strong); }
+.set-search input { flex: 1; min-width: 0; align-self: stretch; height: auto; font-size: 13px; color: var(--text-strong); }
 .set-search input:not(:placeholder-shown) + .set-search-kbd { display: none; }
 .set-search .ti { width: 14px; height: 14px; flex: none; }
 .set-search-kbd {
@@ -2520,7 +2522,7 @@ body.resizing-term .term-resizer::after { background: #ffffff30; }
   border-bottom: 1px solid rgb(255 255 255 / 6%);
 }
 .cat-search {
-  min-height: 36px;
+  height: 36px;
   border-radius: 12px;
   background: var(--surface-recessed);
   display: flex;
@@ -2537,7 +2539,7 @@ body.resizing-term .term-resizer::after { background: #ffffff30; }
   color: var(--text-secondary);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%);
 }
-.cat-search input { flex: 1; min-width: 0; height: 100%; font-size: 13px; color: var(--text-strong); }
+.cat-search input { flex: 1; min-width: 0; align-self: stretch; height: auto; font-size: 13px; color: var(--text-strong); }
 .cat-search .ti { width: 15px; height: 15px; flex: none; }
 .cat-tabs {
   display: flex;
@@ -4631,8 +4633,8 @@ html.has-bg .sb-search:focus-within { background: rgb(24 24 24 / 86%); }
 }
 
 .plan-toggle {
-  min-height: 28px;
-  padding: 3px 9px;
+  height: 28px;
+  padding: 0 9px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;

@@ -615,7 +615,7 @@ fn extended_settings_round_trip_and_legacy_compat() {
     assert_eq!(parsed.chat_font_size, 15);
     assert_eq!(parsed.terminal_font_size, 13);
     assert_eq!(parsed.send_key, "enter");
-    assert_eq!(parsed.locale, "auto");
+    assert_eq!(parsed.locale, "en");
     assert_eq!(parsed.ssh_default_timeout_secs, 60);
     assert_eq!(parsed.sidebar_nav_items.len(), 6);
 
@@ -636,13 +636,13 @@ fn extended_settings_round_trip_and_legacy_compat() {
     assert!(!saved.enable_ssh_tools);
     assert_eq!(saved.custom_instructions, "Prefer concise Rust");
     assert_eq!(saved.sidebar_nav_items, vec!["prs", "ssh"]);
-    assert_eq!(saved.locale, "auto");
+    assert_eq!(saved.locale, "en");
 }
 
 #[test]
 fn settings_locale_round_trip() {
     let s = store();
-    assert_eq!(s.get_settings().unwrap().locale, "auto");
+    assert_eq!(s.get_settings().unwrap().locale, "en");
 
     let mut next = s.get_settings().unwrap();
     next.locale = "ar".into();
