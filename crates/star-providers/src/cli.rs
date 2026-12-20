@@ -17,15 +17,28 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use crate::discovery::{ResolvedCommand, default_command, resolve_command};
 use crate::{AgentEvent, Effort, SshMcpEndpoint, TurnCtx, truncate};
 
-static LAST_AGY_MCP: OnceLock<Mutex<Option<(String, String)>>> = OnceLock::new();
+static LAST_AGY_MCP: OnceLock<Mutex<std::collections::HashSet<(String, String, String)>>> =
+    OnceLock::new();
 
 /// Register or update Star Code's loopback `star-ssh` Streamable HTTP MCP server in `agy`
 /// (`agy mcp add --type http --header "Authorization: Bearer <token>" star-ssh <url>`).
-/// Cached in-process by `(url, token)` so it runs at most once per Star Code server session.
+/// Cached per `(profile_scope, url, token)` so it runs at most once per profile per server session.
 pub async fn sync_agy_ssh_mcp(resolved: &ResolvedCommand, ep: &SshMcpEndpoint) {
-    let key = (ep.url.clone(), ep.bearer_token.clone());
-    let cache = LAST_AGY_MCP.get_or_init(|| Mutex::new(None));
-    if cache.lock().ok().and_then(|g| g.clone()).as_ref() == Some(&key) {
+    sync_agy_ssh_mcp_for_provider(resolved, ep, None).await;
+}
+
+pub async fn sync_agy_ssh_mcp_for_provider(
+    resolved: &ResolvedCommand,
+    ep: &SshMcpEndpoint,
+    provider: Option<&star_protocol::ProviderConfig>,
+) {
+    let scope = provider
+        .and_then(crate::auth::cli_profile_dir)
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| "default".to_string());
+    let key = (scope, ep.url.clone(), ep.bearer_token.clone());
+    let cache = LAST_AGY_MCP.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
+    if cache.lock().ok().is_some_and(|g| g.contains(&key)) {
         return;
     }
     let args = vec![
@@ -39,6 +52,9 @@ pub async fn sync_agy_ssh_mcp(resolved: &ResolvedCommand, ep: &SshMcpEndpoint) {
         ep.url.clone(),
     ];
     let mut cmd = command_for(resolved, &args);
+    if let Some(cfg) = provider {
+        crate::auth::apply_cli_profile_env(&mut cmd, cfg);
+    }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -46,7 +62,7 @@ pub async fn sync_agy_ssh_mcp(resolved: &ResolvedCommand, ep: &SshMcpEndpoint) {
     if let Ok(Ok(status)) = tokio::time::timeout(std::time::Duration::from_secs(6), cmd.status()).await {
         if status.success() {
             if let Ok(mut g) = cache.lock() {
-                *g = Some(key);
+                g.insert(key);
             }
         }
     }
@@ -745,11 +761,14 @@ pub(crate) async fn run_claude(ctx: &TurnCtx) -> Result<()> {
     // Windows command-line length limits and cmd.exe quoting entirely.
     // Billing safeguard: never silently fall back to a stray ANTHROPIC_API_KEY in the OS
     // environment when running Claude Code with a subscription login (explicit header overrides still work).
-    let env_remove = if ctx.req.provider.headers.contains_key("ANTHROPIC_API_KEY") {
+    let (profile_env, profile_remove) = crate::auth::cli_profile_env(&ctx.req.provider);
+    env.extend(profile_env);
+    let mut env_remove = if ctx.req.provider.headers.contains_key("ANTHROPIC_API_KEY") {
         vec![]
     } else {
         vec!["ANTHROPIC_API_KEY"]
     };
+    env_remove.extend(profile_remove);
     let spec = CliSpec {
         resolved,
         args: claude_args(ctx),
@@ -1010,12 +1029,14 @@ pub(crate) fn codex_args(ctx: &TurnCtx) -> Vec<String> {
 pub(crate) async fn run_codex(ctx: &TurnCtx) -> Result<()> {
     // Billing safeguard: never silently switch from a ChatGPT subscription login to a stray
     // OPENAI_API_KEY environment variable unless explicitly configured in provider headers.
-    let env_remove = if ctx.req.provider.headers.contains_key("OPENAI_API_KEY") {
+    let mut env_remove = if ctx.req.provider.headers.contains_key("OPENAI_API_KEY") {
         vec![]
     } else {
         vec!["OPENAI_API_KEY"]
     };
-    let mut env = Vec::new();
+    let (profile_env, profile_remove) = crate::auth::cli_profile_env(&ctx.req.provider);
+    env_remove.extend(profile_remove);
+    let mut env = profile_env;
     if let Some(ep) = &ctx.req.ssh_mcp {
         env.push(("STAR_SSH_MCP_TOKEN".to_string(), ep.bearer_token.clone()));
     }
@@ -1148,7 +1169,7 @@ pub(crate) fn opencode_args(ctx: &TurnCtx, prompt: String) -> Vec<String> {
 
 pub(crate) async fn run_opencode(ctx: &TurnCtx) -> Result<()> {
     let resolved = resolve_for(ctx)?;
-    let mut env = Vec::new();
+    let (mut env, env_remove) = crate::auth::cli_profile_env(&ctx.req.provider);
     if ctx.req.permission_mode == PermissionMode::FullAccess {
         env.push(("OPENCODE_PERMISSION".to_string(), r#"{"edit":"allow","bash":"allow","webfetch":"allow"}"#.to_string()));
     }
@@ -1175,7 +1196,7 @@ pub(crate) async fn run_opencode(ctx: &TurnCtx) -> Result<()> {
         resolved,
         stdin: None,
         env,
-        env_remove: vec![],
+        env_remove,
         label: "OpenCode".into(),
     };
     run_cli(ctx, spec, Box::new(OpencodeParser::new())).await
@@ -1402,6 +1423,11 @@ impl LineParser for AntigravityParser {
 
 pub(crate) fn antigravity_args(ctx: &TurnCtx, prompt: String) -> Vec<String> {
     let mut args: Vec<String> = vec!["--output-format".into(), "stream-json".into()];
+    if crate::auth::cli_profile_dir(&ctx.req.provider).is_some() {
+        // Isolated Antigravity account profile: run an embedded language server so it never
+        // attaches to another account's shared `agy server` daemon.
+        args.push("--no-server".into());
+    }
     if !ctx.req.model_id.trim().is_empty() {
         args.push("--model".into());
         args.push(ctx.req.model_id.clone());
@@ -1430,20 +1456,22 @@ pub(crate) fn antigravity_args(ctx: &TurnCtx, prompt: String) -> Vec<String> {
 pub(crate) async fn run_antigravity(ctx: &TurnCtx) -> Result<()> {
     let resolved = resolve_for(ctx)?;
     if let Some(ep) = &ctx.req.ssh_mcp {
-        sync_agy_ssh_mcp(&resolved, ep).await;
+        sync_agy_ssh_mcp_for_provider(&resolved, ep, Some(&ctx.req.provider)).await;
     }
-    let env_remove = if ctx.req.provider.headers.contains_key("GEMINI_API_KEY")
+    let (env, profile_remove) = crate::auth::cli_profile_env(&ctx.req.provider);
+    let mut env_remove = if ctx.req.provider.headers.contains_key("GEMINI_API_KEY")
         || ctx.req.provider.headers.contains_key("GOOGLE_API_KEY")
     {
         vec![]
     } else {
         vec!["GEMINI_API_KEY", "GOOGLE_API_KEY"]
     };
+    env_remove.extend(profile_remove);
     let spec = CliSpec {
         args: antigravity_args(ctx, cli_prompt(ctx, MAX_ARG_PROMPT)),
         resolved,
         stdin: None,
-        env: Vec::new(),
+        env,
         env_remove,
         label: "Antigravity".into(),
     };

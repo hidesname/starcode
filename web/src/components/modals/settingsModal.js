@@ -2436,14 +2436,25 @@ export function mountSettings() {
     }
   }
 
-  function findExistingCatalogProvider(item) {
+  function findExistingCatalogProviders(item) {
     const normUrl = (u) => String(u || '').trim().replace(/\/+$/, '').toLowerCase()
     const itemUrl = normUrl(item.baseUrl)
-    return state.providers.find((p) => {
+    const itemName = item.name.toLowerCase()
+    return state.providers.filter((p) => {
       if (!isHttp(item.kind)) return p.kind === item.kind
       if (itemUrl && normUrl(p.baseUrl) === itemUrl) return true
-      return p.name.toLowerCase() === item.name.toLowerCase() && p.kind === item.kind
-    }) || null
+      const pname = (p.name || '').toLowerCase()
+      return (pname === itemName || pname.startsWith(`${itemName} `)) && p.kind === item.kind
+    })
+  }
+
+  function nextProviderInstanceName(baseName) {
+    const clean = String(baseName || 'Provider').replace(/\s+\d+$/, '').trim()
+    const taken = new Set(state.providers.map((p) => (p.name || '').trim().toLowerCase()))
+    if (!taken.has(clean.toLowerCase())) return clean
+    let n = 2
+    while (taken.has(`${clean} ${n}`.toLowerCase())) n += 1
+    return `${clean} ${n}`
   }
 
   function editorFromCatalog(item, existing = null, typedApiKey = '', typedBaseUrl = '') {
@@ -2472,6 +2483,7 @@ export function mountSettings() {
     let query = ''
     let category = 'all'
     let picked = null
+    let instanceMode = 'new' // 'new' | 'update'
     let draftKey = ''
     let draftUrl = ''
     let draftName = ''
@@ -2492,31 +2504,34 @@ export function mountSettings() {
     }
 
     function selectProvider(item) {
-      const existing = findExistingCatalogProvider(item)
+      const existingList = findExistingCatalogProviders(item)
+      const existing = existingList[0] || null
       picked = item
+      instanceMode = 'new'
       draftKey = ''
       draftUrl = existing?.baseUrl || item.baseUrl || ''
-      draftName = existing?.name || item.name
+      draftName = existingList.length ? nextProviderInstanceName(item.name) : item.name
       busy = false
       status = null
       renderCatalog()
       requestAnimationFrame(() => {
-        const inp = box.querySelector('[data-cat-key], [data-cat-url], [data-cat-connect]')
+        const inp = box.querySelector('[data-cat-key], [data-cat-name], [data-cat-url], [data-cat-connect]')
         inp?.focus({ preventScroll: true })
       })
     }
 
     async function addAndOpenAuthFlow(item) {
       if (!item || busy) return
-      const existing = findExistingCatalogProvider(item)
+      const existingList = findExistingCatalogProviders(item)
+      const targetExisting = instanceMode === 'update' ? (existingList[0] || null) : null
       const http = isHttp(item.kind)
       busy = true
       status = null
       renderCatalog()
       try {
-        const saved = existing || await api.upsertProvider({
+        const saved = targetExisting || await api.upsertProvider({
           id: null,
-          name: draftName.trim() || item.name,
+          name: draftName.trim() || nextProviderInstanceName(item.name),
           kind: item.kind,
           enabled: true,
           baseUrl: http ? (draftUrl.trim() || item.baseUrl) : null,
@@ -2546,7 +2561,8 @@ export function mountSettings() {
     async function connectPicked({ testAfter = true } = {}) {
       if (!picked || busy) return
       const item = picked
-      const existing = findExistingCatalogProvider(item)
+      const existingList = findExistingCatalogProviders(item)
+      const existing = instanceMode === 'update' ? (existingList[0] || null) : null
       const http = isHttp(item.kind)
       const needsKey = http && !item.local
       if (needsKey && !draftKey.trim() && !existing?.hasApiKey) {
@@ -2561,7 +2577,7 @@ export function mountSettings() {
       try {
         const saved = await api.upsertProvider({
           id: existing?.id || null,
-          name: draftName.trim() || item.name,
+          name: draftName.trim() || (existing ? existing.name : nextProviderInstanceName(item.name)),
           kind: item.kind,
           enabled: true,
           baseUrl: http ? (draftUrl.trim() || item.baseUrl) : null,
@@ -2632,13 +2648,14 @@ export function mountSettings() {
         return
       }
       gridEl.innerHTML = list.map((item) => {
-        const existing = findExistingCatalogProvider(item)
-        return `<button type="button" class="cat-card${existing ? ' is-added' : ''}" data-cat-pick="${esc(item.slug)}">
+        const existingList = findExistingCatalogProviders(item)
+        const count = existingList.length
+        return `<button type="button" class="cat-card${count ? ' is-added' : ''}" data-cat-pick="${esc(item.slug)}">
           <span class="cat-logo"><img class="brand-logo brand-logo-lg" src="/assets/models/${esc(item.logo)}.svg" alt="" loading="lazy" decoding="async" /></span>
           <span class="cat-info">
             <span class="cat-name-row">
               <span class="cat-name truncate">${esc(item.name)}</span>
-              ${existing ? `<span class="badge ok">Added</span>` : `<span class="cat-tag">${esc(item.badge)}</span>`}
+              ${count ? `<span class="badge ok">${count > 1 ? `${count} added` : 'Added'}</span>` : `<span class="cat-tag">${esc(item.badge)}</span>`}
             </span>
             <span class="cat-sub truncate">${esc(item.subtitle)}</span>
           </span>
@@ -2682,7 +2699,9 @@ export function mountSettings() {
       }
 
       const item = picked
-      const existing = findExistingCatalogProvider(item)
+      const existingList = findExistingCatalogProviders(item)
+      const firstExisting = existingList[0] || null
+      const existing = instanceMode === 'update' ? firstExisting : null
       const http = isHttp(item.kind)
       const needsKey = http && !item.local
       const previewModels = (item.models || []).slice(0, 6)
@@ -2700,12 +2719,19 @@ export function mountSettings() {
           <button type="button" class="close-orb" data-cat-close aria-label="Close">${icon('x')}</button>
         </div>
         <form class="cat-connect-body" data-cat-form autocomplete="off">
-          ${existing ? `<div class="cat-note">${icon('info-circle', 'ti-xs')}<span>Already configured as <strong>${esc(existing.name)}</strong> — connecting updates it in place.</span></div>` : ''}
+          ${firstExisting ? `
+            <div class="cat-note" style="justify-content:space-between;flex-wrap:wrap">
+              <span>${existingList.length} ${esc(item.name)} instance${existingList.length === 1 ? '' : 's'} configured</span>
+              <div class="seg" role="group" aria-label="Instance mode">
+                <button type="button" data-cat-mode="new" aria-pressed="${instanceMode === 'new'}">Add new account</button>
+                <button type="button" data-cat-mode="update" aria-pressed="${instanceMode === 'update'}">Update ${esc(firstExisting.name)}</button>
+              </div>
+            </div>` : ''}
           ${item.supportsAccountAuth || item.slug === 'github-models' ? `
             <div class="cat-oauth-banner">
               <div class="grow">
-                <div class="cat-cli-title">Sign in with your existing ${esc(item.name)} account</div>
-                <p class="cat-cli-sub">Choose between subscription / OAuth sign-in or API key authentication with full live verification.</p>
+                <div class="cat-cli-title">Sign in with your ${instanceMode === 'new' && firstExisting ? 'additional ' : 'existing '}${esc(item.name)} account</div>
+                <p class="cat-cli-sub">${!http && instanceMode === 'new' && firstExisting ? 'Creates an isolated sign-in profile so this account has its own independent login and quota.' : 'Choose between subscription / OAuth sign-in or API key authentication with full live verification.'}</p>
               </div>
               <button type="button" class="btn sm btn-light" data-cat-oauth ${busy ? 'disabled' : ''}>Choose auth method</button>
             </div>
@@ -2731,9 +2757,15 @@ export function mountSettings() {
               </div>
             </div>
           ` : `
+            <div class="field">
+              <label for="cat-name">Account / Display name</label>
+              <input id="cat-name" class="input" data-cat-name value="${esc(draftName)}" placeholder="${esc(nextProviderInstanceName(item.name))}" spellcheck="false" />
+            </div>
             <div class="cat-cli-box">
               <div class="cat-cli-title">Uses your local <code class="mono">${esc(item.command || item.kind)}</code> CLI</div>
-              <p class="cat-cli-sub">After adding, Star Code connects to your installed CLI${authMeta(item.kind) ? ' and lets you sign in with your account subscription in one click' : ''}.</p>
+              <p class="cat-cli-sub">${firstExisting && instanceMode === 'new'
+                ? 'This new instance gets its own isolated CLI login folder so you can sign into a separate account with separate quotas alongside your existing one.'
+                : `After adding, Star Code connects to your installed CLI${authMeta(item.kind) ? ' and lets you sign in with your account subscription in one click' : ''}.`}</p>
             </div>
           `}
           ${previewModels.length ? `
@@ -2814,13 +2846,23 @@ export function mountSettings() {
         requestAnimationFrame(() => box.querySelector('[data-cat-search]')?.focus({ preventScroll: true }))
         return
       }
+      const modeBtn = e.target.closest('[data-cat-mode]')
+      if (modeBtn && picked) {
+        instanceMode = modeBtn.dataset.catMode === 'update' ? 'update' : 'new'
+        const existingList = findExistingCatalogProviders(picked)
+        const firstExisting = existingList[0] || null
+        draftName = instanceMode === 'update' && firstExisting ? firstExisting.name : nextProviderInstanceName(picked.name)
+        renderCatalog()
+        return
+      }
       if (e.target.closest('[data-cat-oauth]') && picked) {
         addAndOpenAuthFlow(picked)
         return
       }
       if (e.target.closest('[data-cat-customize]') && picked) {
         const item = picked
-        const existing = findExistingCatalogProvider(item)
+        const existingList = findExistingCatalogProviders(item)
+        const existing = instanceMode === 'update' ? (existingList[0] || null) : null
         catModal?.close()
         editor = editorFromCatalog(item, existing, draftKey, draftUrl)
         if (draftName.trim()) editor.name = draftName.trim()
@@ -2841,6 +2883,40 @@ export function mountSettings() {
   }
 
   async function handleAccountAction(p, act, aid, btn) {
+    if (act === 'add-another') {
+      if (!isHttp(p.kind)) {
+        authBusy.add(p.id)
+        renderBody()
+        try {
+          const nextName = nextProviderInstanceName(p.name)
+          const saved = await api.upsertProvider({
+            id: null,
+            name: nextName,
+            kind: p.kind,
+            enabled: true,
+            baseUrl: null,
+            apiKey: null,
+            command: p.command || null,
+            args: p.args || [],
+            models: p.models || [],
+          })
+          if (saved) {
+            state.providers.push(saved)
+            toast(`Created isolated profile “${saved.name}” — sign in to connect your account`, 'ok', 4200)
+            renderBody()
+            openAuthFlowModal(saved, { mode: 'connect' })
+          }
+        } catch (err) {
+          toast(`Could not create second account: ${err.message}`, 'error')
+        } finally {
+          authBusy.delete(p.id)
+          renderBody()
+        }
+        return
+      }
+      openAuthFlowModal(p, { mode: 'switch' })
+      return
+    }
     if (act === 'switch') {
       openAuthFlowModal(p, { mode: 'switch' })
       return

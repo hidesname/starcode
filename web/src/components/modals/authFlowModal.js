@@ -290,7 +290,7 @@ export function renderAccountCardHtml(p, { busyId = null } = {}) {
 
       <div class="acct-actions">
         <button type="button" class="btn xs" data-acct="test" data-aid="${esc(active.id)}" ${busy ? 'disabled' : ''}>${icon('refresh')}Test</button>
-        <button type="button" class="btn xs btn-ghost" data-acct="switch" data-aid="${esc(active.id)}" ${busy ? 'disabled' : ''}>Switch account</button>
+        <button type="button" class="btn xs btn-ghost" data-acct="add-another" data-aid="${esc(active.id)}" ${busy ? 'disabled' : ''}>${icon('plus', 'ti-xs')}Add account</button>
         <button type="button" class="btn xs btn-ghost" data-acct="reconnect" data-aid="${esc(active.id)}" ${busy ? 'disabled' : ''}>Reconnect</button>
         <span class="grow"></span>
         <button type="button" class="btn xs btn-ghost acct-disconnect-btn" data-acct="disconnect" data-aid="${esc(active.id)}" ${busy ? 'disabled' : ''}>Disconnect</button>

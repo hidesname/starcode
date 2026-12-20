@@ -226,6 +226,151 @@ impl SpawnedLogin {
     }
 }
 
+/// Built-in default provider IDs keep using the user's global OS CLI login directory so
+/// existing accounts are preserved untouched. Any additional CLI provider instance (e.g. a
+/// second Antigravity, Claude Code, Codex, or OpenCode account) receives its own isolated
+/// profile directory under `<HOME>/.star-code/cli-profiles/<id>`.
+pub fn is_primary_cli_provider_id(id: &str) -> bool {
+    matches!(
+        id,
+        "antigravity-cli" | "claude-cli" | "codex-cli" | "opencode-cli"
+    )
+}
+
+fn safe_profile_slug(id: &str) -> String {
+    id.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(64)
+        .collect()
+}
+
+pub fn cli_profiles_root() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(|h| PathBuf::from(h).join(".star-code").join("cli-profiles"))
+}
+
+pub fn cli_profile_dir(cfg: &ProviderConfig) -> Option<PathBuf> {
+    if !supports_cli_auth(&cfg.kind) || is_primary_cli_provider_id(&cfg.id) {
+        return None;
+    }
+    let slug = safe_profile_slug(&cfg.id);
+    if slug.is_empty() {
+        return None;
+    }
+    Some(cli_profiles_root()?.join(slug))
+}
+
+/// Remove an isolated CLI profile directory when a secondary provider instance is deleted.
+pub fn cleanup_cli_profile(provider_id: &str) {
+    if is_primary_cli_provider_id(provider_id) {
+        return;
+    }
+    let slug = safe_profile_slug(provider_id);
+    if slug.is_empty() {
+        return;
+    }
+    if let Some(root) = cli_profiles_root() {
+        let dir = root.join(slug);
+        if dir.is_dir() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// Return `(env_set, env_remove)` to isolate authentication, token storage, and config for
+/// secondary CLI provider instances (supports multiple Antigravity, Claude, Codex, and OpenCode accounts).
+pub fn cli_profile_env(cfg: &ProviderConfig) -> (Vec<(String, String)>, Vec<&'static str>) {
+    let Some(dir) = cli_profile_dir(cfg) else {
+        return (Vec::new(), Vec::new());
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    match cfg.kind {
+        ProviderKind::AntigravityCli => {
+            let app_data = dir.join("antigravity-cli");
+            let _ = std::fs::create_dir_all(&app_data);
+            (
+                vec![
+                    ("GEMINI_HOME".into(), dir.to_string_lossy().to_string()),
+                    (
+                        "ANTIGRAVITY_APP_DATA_DIR".into(),
+                        app_data.to_string_lossy().to_string(),
+                    ),
+                    ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".into(), "1".into()),
+                    ("AGY_ACP_FORCE_FILE_STORAGE".into(), "1".into()),
+                ],
+                vec![
+                    "ANTIGRAVITY_LS_ADDRESS",
+                    "ANTIGRAVITY_CSRF_TOKEN",
+                    "ANTIGRAVITY_CONVERSATION_ID",
+                    "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+                    "ANTIGRAVITY_TRAJECTORY_ID",
+                    "ANTIGRAVITY_AGENT",
+                    "ANTIGRAVITY_SOURCE_METADATA",
+                ],
+            )
+        }
+        ProviderKind::ClaudeCli => {
+            let claude_dir = dir.join("claude");
+            let _ = std::fs::create_dir_all(&claude_dir);
+            (
+                vec![(
+                    "CLAUDE_CONFIG_DIR".into(),
+                    claude_dir.to_string_lossy().to_string(),
+                )],
+                vec![],
+            )
+        }
+        ProviderKind::CodexCli => {
+            let codex_dir = dir.join("codex");
+            let _ = std::fs::create_dir_all(&codex_dir);
+            (
+                vec![(
+                    "CODEX_HOME".into(),
+                    codex_dir.to_string_lossy().to_string(),
+                )],
+                vec![],
+            )
+        }
+        ProviderKind::OpencodeCli => {
+            let cfg_dir = dir.join("config");
+            let data_dir = dir.join("data");
+            let state_dir = dir.join("state");
+            let _ = std::fs::create_dir_all(&cfg_dir);
+            let _ = std::fs::create_dir_all(&data_dir);
+            let _ = std::fs::create_dir_all(&state_dir);
+            (
+                vec![
+                    (
+                        "XDG_CONFIG_HOME".into(),
+                        cfg_dir.to_string_lossy().to_string(),
+                    ),
+                    (
+                        "XDG_DATA_HOME".into(),
+                        data_dir.to_string_lossy().to_string(),
+                    ),
+                    (
+                        "XDG_STATE_HOME".into(),
+                        state_dir.to_string_lossy().to_string(),
+                    ),
+                ],
+                vec![],
+            )
+        }
+        _ => (Vec::new(), Vec::new()),
+    }
+}
+
+pub(crate) fn apply_cli_profile_env(cmd: &mut tokio::process::Command, cfg: &ProviderConfig) {
+    let (sets, removes) = cli_profile_env(cfg);
+    for k in removes {
+        cmd.env_remove(k);
+    }
+    for (k, v) in sets {
+        cmd.env(k, v);
+    }
+}
+
 /// Whether this provider kind supports Star Code's built-in CLI account login/logout controls.
 pub fn supports_cli_auth(kind: &ProviderKind) -> bool {
     matches!(
@@ -398,11 +543,15 @@ fn extract_email_from_text(s: &str) -> Option<String> {
 
 /// Safely inspect non-secret display claims (`email`, `chatgpt_plan_type`, `exp`) from Codex's
 /// local OIDC `id_token` metadata if present. Never exposes or logs raw tokens.
-fn read_codex_nonsecret_claims() -> (Option<String>, Option<String>, Option<String>) {
-    let home = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from);
-    let Some(path) = home.map(|h| h.join(".codex").join("auth.json")) else {
+fn read_codex_nonsecret_claims(codex_home_override: Option<&std::path::Path>) -> (Option<String>, Option<String>, Option<String>) {
+    let path = if let Some(dir) = codex_home_override {
+        Some(dir.join("auth.json"))
+    } else {
+        std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(|h| PathBuf::from(h).join(".codex").join("auth.json"))
+    };
+    let Some(path) = path else {
         return (None, None, None);
     };
     let Ok(raw) = std::fs::read_to_string(&path) else {
@@ -456,6 +605,16 @@ pub fn parse_auth_status(
     success: bool,
     stdout: &str,
     stderr: &str,
+) -> ProviderAuthInfo {
+    parse_auth_status_with_profile(kind, success, stdout, stderr, None)
+}
+
+fn parse_auth_status_with_profile(
+    kind: &ProviderKind,
+    success: bool,
+    stdout: &str,
+    stderr: &str,
+    codex_home_override: Option<&std::path::Path>,
 ) -> ProviderAuthInfo {
     let out = strip_ansi(stdout);
     let err = strip_ansi(stderr);
@@ -632,7 +791,7 @@ pub fn parse_auth_status(
                     BillingSource::Subscription
                 };
                 let (email, plan_from_jwt, exp) = if !is_api_key {
-                    read_codex_nonsecret_claims()
+                    read_codex_nonsecret_claims(codex_home_override)
                 } else {
                     (None, None, None)
                 };
@@ -742,13 +901,16 @@ pub async fn check_provider_auth(cfg: &ProviderConfig) -> ProviderAuthInfo {
 
     let arg_vec: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
     let mut cmd = crate::cli::command_for(&resolved, &arg_vec);
+    apply_cli_profile_env(&mut cmd, cfg);
     cmd.stdin(Stdio::null()).kill_on_drop(true);
+    let codex_home = cli_profile_dir(cfg).map(|d| d.join("codex"));
     match tokio::time::timeout(STATUS_TIMEOUT, cmd.output()).await {
-        Ok(Ok(out)) => parse_auth_status(
+        Ok(Ok(out)) => parse_auth_status_with_profile(
             &cfg.kind,
             out.status.success(),
             &String::from_utf8_lossy(&out.stdout),
             &String::from_utf8_lossy(&out.stderr),
+            codex_home.as_deref(),
         ),
         _ => ProviderAuthInfo {
             state: ProviderAuthState::Unknown,
@@ -780,6 +942,7 @@ pub async fn logout_provider(cfg: &ProviderConfig) -> ProviderAuthActionResult {
 
     let arg_vec: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
     let mut cmd = crate::cli::command_for(&resolved, &arg_vec);
+    apply_cli_profile_env(&mut cmd, cfg);
     cmd.stdin(Stdio::null()).kill_on_drop(true);
     match tokio::time::timeout(LOGOUT_TIMEOUT, cmd.output()).await {
         Ok(Ok(out)) if out.status.success() => ProviderAuthActionResult {
@@ -834,6 +997,7 @@ pub fn spawn_login_with_mode(cfg: &ProviderConfig, mode: CliLoginMode) -> Result
 
     let arg_vec: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
     let mut cmd = crate::cli::command_for(&resolved, &arg_vec);
+    apply_cli_profile_env(&mut cmd, cfg);
     for key in ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "BROWSER", "TERM"] {
         cmd.env_remove(key);
     }
@@ -950,6 +1114,7 @@ pub async fn fetch_provider_quota(
     }
     let resolved = resolved_cli(cfg)?;
     let mut cmd = crate::cli::command_for(&resolved, &["usage".to_string()]);
+    apply_cli_profile_env(&mut cmd, cfg);
     cmd.stdin(Stdio::null()).kill_on_drop(true);
     match tokio::time::timeout(Duration::from_secs(10), cmd.output()).await {
         Ok(Ok(out)) => {
@@ -1022,5 +1187,38 @@ mod tests {
         let cinfo = parse_auth_status(&ProviderKind::ClaudeCli, true, console_json, "");
         assert_eq!(cinfo.billing_source, BillingSource::ApiKey);
         assert_eq!(cinfo.method_id.as_deref(), Some("cli-console"));
+    }
+
+    #[test]
+    fn secondary_cli_providers_receive_isolated_profile_envs() {
+        let mk = |id: &str, kind: ProviderKind| ProviderConfig {
+            id: id.into(),
+            name: id.into(),
+            kind,
+            enabled: true,
+            base_url: None,
+            api_key: None,
+            command: None,
+            args: vec![],
+            headers: Default::default(),
+            models: vec![],
+            capabilities: Default::default(),
+        };
+        assert!(cli_profile_env(&mk("antigravity-cli", ProviderKind::AntigravityCli)).0.is_empty());
+        assert!(cli_profile_env(&mk("claude-cli", ProviderKind::ClaudeCli)).0.is_empty());
+
+        let (agy_env, agy_rm) = cli_profile_env(&mk("agy-account-2", ProviderKind::AntigravityCli));
+        assert!(agy_env.iter().any(|(k, _)| k == "GEMINI_HOME"));
+        assert!(agy_env.iter().any(|(k, v)| k == "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" && v == "1"));
+        assert!(agy_rm.contains(&"ANTIGRAVITY_LS_ADDRESS"));
+        cleanup_cli_profile("agy-account-2");
+
+        let (claude_env, _) = cli_profile_env(&mk("claude-work", ProviderKind::ClaudeCli));
+        assert!(claude_env.iter().any(|(k, _)| k == "CLAUDE_CONFIG_DIR"));
+        cleanup_cli_profile("claude-work");
+
+        let (codex_env, _) = cli_profile_env(&mk("codex-work", ProviderKind::CodexCli));
+        assert!(codex_env.iter().any(|(k, _)| k == "CODEX_HOME"));
+        cleanup_cli_profile("codex-work");
     }
 }

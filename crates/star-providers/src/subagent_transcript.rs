@@ -79,6 +79,17 @@ pub fn find_agy_transcript_path(conversation_id: &str) -> Option<PathBuf> {
             return Some(candidate);
         }
     }
+    // Also check isolated secondary Antigravity CLI profiles under ~/.star-code/cli-profiles/*
+    if let Some(profiles_root) = crate::auth::cli_profiles_root() {
+        if let Ok(entries) = std::fs::read_dir(profiles_root) {
+            for entry in entries.flatten() {
+                let candidate = entry.path().join("antigravity-cli").join(&rel);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
     None
 }
 

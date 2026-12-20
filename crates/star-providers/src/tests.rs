@@ -1103,7 +1103,9 @@ fn antigravity_parser_and_args() {
     ));
 
     let dir = std::env::temp_dir();
-    let mut req = request(provider(ProviderKind::AntigravityCli, None, None), &dir, PermissionMode::AutoAcceptEdits, "hello");
+    let mut primary = provider(ProviderKind::AntigravityCli, None, None);
+    primary.id = "antigravity-cli".into();
+    let mut req = request(primary, &dir, PermissionMode::AutoAcceptEdits, "hello");
     req.model_id = "gemini-4-neon".into();
     req.effort = Some("Extra".into());
     let (ctx, _rx) = ctx_for(req);
@@ -1123,6 +1125,15 @@ fn antigravity_parser_and_args() {
             "hello"
         ]
     );
+
+    // Secondary Antigravity instances pass `--no-server` to keep accounts isolated.
+    let mut secondary = provider(ProviderKind::AntigravityCli, None, None);
+    secondary.id = "antigravity-account-2".into();
+    let mut req2 = request(secondary, &dir, PermissionMode::Supervised, "hi");
+    req2.model_id = "gemini-4-neon".into();
+    let (ctx2, _rx2) = ctx_for(req2);
+    let args2 = antigravity_args(&ctx2, "hi".into());
+    assert!(args2.iter().any(|a| a == "--no-server"));
 }
 
 #[test]

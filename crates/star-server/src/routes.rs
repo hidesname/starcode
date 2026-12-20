@@ -722,9 +722,14 @@ async fn delete_provider(
     if let Ok(mut map) = state.provider_auth.lock() {
         map.remove(&id);
     }
+    star_providers::auth::cleanup_cli_profile(&id);
     state.store.delete_provider(&id)?;
     let providers = state.provider_views()?;
     state.broadcast(ServerEvent::ProvidersUpdated { providers });
+    let q_state = state.clone();
+    tokio::spawn(async move {
+        q_state.refresh_provider_quotas(true).await;
+    });
     Ok(Json(json!({ "ok": true })))
 }
 
