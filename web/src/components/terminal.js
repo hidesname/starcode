@@ -2,9 +2,9 @@
 // native Windows ConPTY over /ws/terminal, with multiple tabs, shell switcher,
 // live drag-to-resize, fit-to-container, web links, and smart clipboard handling.
 
-import { state, on, setUI, contextCwd, saveJSON } from '../store.js'
-import { api } from '../api.js'
-import { icon, esc, el, basename, clamp, copyText, openDropdown, armed, toast } from '../util.js'
+import { state, on, setUI, contextCwd, saveJSON } from '../core/store.js'
+import { api } from '../core/api.js'
+import { icon, esc, el, basename, clamp, copyText, openDropdown, armed, toast } from '../core/util.js'
 
 const XTERM_THEME = {
   background: '#0b0b0b',

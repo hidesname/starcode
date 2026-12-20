@@ -3,12 +3,12 @@
 // Manual Authorization Code entry, Official CLI subscription sign-in, and
 // verified API keys, plus shared Billing Badge & Connected Account Card helpers.
 
-import { state, on, providerById } from '../store.js'
-import { api } from '../api.js'
-import { icon, esc, el, copyText, toast, relTime } from '../util.js'
+import { state, on, providerById } from '../../core/store.js'
+import { api } from '../../core/api.js'
+import { icon, esc, el, copyText, toast, relTime } from '../../core/util.js'
 import { openModal } from './modal.js'
-import { providerLogoHtml } from '../modelLogos.js'
-import { OFFICIAL_PROVIDERS } from '../providerCatalog.js'
+import { providerLogoHtml } from '../../lib/modelLogos.js'
+import { OFFICIAL_PROVIDERS } from '../../lib/providerCatalog.js'
 
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g
 const toggledEmails = new Set()

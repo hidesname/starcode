@@ -7,26 +7,26 @@
 import {
   state, on, setUI, setConfirmDeleteThread, providerById, saveJSON,
   EFFORTS, PERMISSION_MODES, PERMISSION_LABEL, ALL_SIDEBAR_NAV_IDS,
-} from '../store.js'
+} from '../../core/store.js'
 import {
   saveSettings, openHub, openExplorer, fileManagerName, deleteProject,
-} from '../actions.js'
-import { api } from '../api.js'
-import { icon, esc, el, openDropdown, openPopover, closePopover, armed, toast } from '../util.js'
+} from '../../core/actions.js'
+import { api } from '../../core/api.js'
+import { icon, esc, el, openDropdown, openPopover, closePopover, armed, toast } from '../../core/util.js'
 import { openModal } from './modal.js'
 import { openAddProject, openEditProject } from './addProject.js'
-import { HUB_ITEMS, HUB_ICONS } from './hubView.js'
-import { projectTileHtml, isImageProjectIcon } from '../projectIcon.js'
+import { HUB_ITEMS, HUB_ICONS } from '../hubView.js'
+import { projectTileHtml, isImageProjectIcon } from '../../lib/projectIcon.js'
 import {
   openAuthFlowModal, renderAccountCardHtml, billingMeta,
   emailBlurHtml, maskEmailsHtml, redactEmailsPlain, cleanAccountText, handleEmailBlurClick,
 } from './authFlowModal.js'
-import { modelLogoHtml, providerLogoHtml } from '../modelLogos.js'
-import { CATALOG_CATEGORIES, OFFICIAL_PROVIDERS } from '../providerCatalog.js'
+import { modelLogoHtml, providerLogoHtml } from '../../lib/modelLogos.js'
+import { CATALOG_CATEGORIES, OFFICIAL_PROVIDERS } from '../../lib/providerCatalog.js'
 import {
   BACKGROUND_PRESETS, BACKGROUND_PLACEMENTS, SIDEBAR_GLASS_MODES, SIDEBAR_GLASS_TONES,
   customBgUrl, applyAppearance, getSidebarGlass, setSidebarGlass,
-} from '../backgrounds.js'
+} from '../../lib/backgrounds.js'
 
 export const PROVIDER_KINDS = [
   { value: 'openai-compatible', label: 'OpenAI-Compatible', sub: 'OpenAI, OpenRouter, Groq, DeepSeek, xAI, Ollama, LM Studio, vLLM, custom URL', http: true, url: 'https://api.openai.com/v1' },

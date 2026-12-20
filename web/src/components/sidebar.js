@@ -2,16 +2,16 @@
 // capsule, search, add project / new thread, project groups with threads,
 // Settled section and bottom utility icons.
 
-import { state, on, setUI, canBack, canForward, projectById, ALL_SIDEBAR_NAV_IDS } from '../store.js'
+import { state, on, setUI, canBack, canForward, projectById, ALL_SIDEBAR_NAV_IDS } from '../core/store.js'
 import {
   goBack, goForward, newThread, openThread, openHub, deleteThread, settleThread, reopenThread,
   deleteProject, toggleCollapsed, openSettings, toggleUI,
-} from '../actions.js'
-import { icon, esc, relTime, armed } from '../util.js'
-import { openAddProject, openEditProject } from './addProject.js'
-import { openUsageModal, USAGE_ICON } from './usageModal.js'
+} from '../core/actions.js'
+import { icon, esc, relTime, armed } from '../core/util.js'
+import { openAddProject, openEditProject } from './modals/addProject.js'
+import { openUsageModal, USAGE_ICON } from './modals/usageModal.js'
 import { HUB_ITEMS, HUB_ICONS } from './hubView.js'
-import { projectTileHtml, isImageProjectIcon } from '../projectIcon.js'
+import { projectTileHtml, isImageProjectIcon } from '../lib/projectIcon.js'
 
 export function mountSidebar(root) {
   root.innerHTML = `

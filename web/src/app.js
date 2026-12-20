@@ -1,24 +1,24 @@
 // src/app.js — wires store, API/WebSocket and components together; binds
 // keyboard shortcuts (Ctrl+K, Esc, Alt+Left/Right) and offline handling.
 
-import { api, socket } from './api.js'
+import { api, socket } from './core/api.js'
 import {
   state, on, setUI, applySnapshot, applyServerEvent, setConnection, threadById, activeSummary, isRunning,
-} from './store.js'
-import { navigate, goBack, goForward, onThreadGone } from './actions.js'
-import { toast, closePopover, hasPopover } from './util.js'
+} from './core/store.js'
+import { navigate, goBack, goForward, onThreadGone } from './core/actions.js'
+import { toast, closePopover, hasPopover } from './core/util.js'
 import { mountSidebar } from './components/sidebar.js'
 import { mountTopbar } from './components/topbar.js'
 import { mountChat } from './components/chat.js'
 import { mountComposer } from './components/composer.js'
 import { mountInfoCard } from './components/infoCard.js'
-import { mountSettings } from './components/settingsModal.js'
+import { mountSettings } from './components/modals/settingsModal.js'
 import { mountDiffDrawer, mountTerminalDrawer, mountPalette } from './components/drawers.js'
 import { mountHubView, HUB_META } from './components/hubView.js'
 import { mountContextMenu, closeContextMenu, hasContextMenu } from './components/contextMenu.js'
-import { closeTopModal, hasModal } from './components/modal.js'
-import { applyAppearance, applySidebarGlass } from './backgrounds.js'
-import { syncEmailBlurGlobal } from './components/authFlowModal.js'
+import { closeTopModal, hasModal } from './components/modals/modal.js'
+import { applyAppearance, applySidebarGlass } from './lib/backgrounds.js'
+import { syncEmailBlurGlobal } from './components/modals/authFlowModal.js'
 
 const $id = (id) => document.getElementById(id)
 

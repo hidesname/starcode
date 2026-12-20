@@ -2,9 +2,9 @@
 // Open in File Explorer, project scripts (add + run), model quota bars and
 // live CPU / Memory / Disk telemetry.
 
-import { state, on, setUI, contextProject, contextCwd, isWorkspaceTrusted } from '../store.js'
-import { openExplorer, fileManagerName, addScript, runTerminal, setWorkspaceTrusted } from '../actions.js'
-import { icon, esc, toast } from '../util.js'
+import { state, on, setUI, contextProject, contextCwd, isWorkspaceTrusted } from '../core/store.js'
+import { openExplorer, fileManagerName, addScript, runTerminal, setWorkspaceTrusted } from '../core/actions.js'
+import { icon, esc, toast } from '../core/util.js'
 
 export function mountInfoCard(root) {
   let addingScript = false

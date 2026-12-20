@@ -3,14 +3,14 @@
 
 import {
   state, setUI, emit, threadById, projectById, activeSummary, contextProject, contextCwd,
-} from '../store.js'
+} from '../core/store.js'
 import {
   newThread, openThread, settleThread, reopenThread, deleteThread, deleteProject,
   openExplorer, fileManagerName, openSettings, toggleUI, decide,
-} from '../actions.js'
-import { icon, esc, el, clamp, copyText, closePopover, toast } from '../util.js'
-import { openAddProject, openEditProject } from './addProject.js'
-import { openUsageModal } from './usageModal.js'
+} from '../core/actions.js'
+import { icon, esc, el, clamp, copyText, closePopover, toast } from '../core/util.js'
+import { openAddProject, openEditProject } from './modals/addProject.js'
+import { openUsageModal } from './modals/usageModal.js'
 import { getTerminalController } from './terminal.js'
 
 let activeMenu = null

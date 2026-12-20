@@ -5,15 +5,15 @@
 import {
   state, on, emit, setUI, composerSelection, composerPermission, modelLabel, modelOf, providerById, effortLevels,
   isRunning, activeSummary, contextProject, PERMISSION_MODES, PERMISSION_LABEL,
-} from '../store.js'
-import { send, stop, setSelection, setPermission, openSettings, navigate, cancelQueuedMessage } from '../actions.js'
-import { api, socket } from '../api.js'
-import { icon, esc, el, fmtNum, fmtTps, clamp, frame, openPopover, closePopover, hasPopover, repositionPopover, toast } from '../util.js'
-import { modelLogoHtml, providerLogoHtml } from '../modelLogos.js'
+} from '../core/store.js'
+import { send, stop, setSelection, setPermission, openSettings, navigate, cancelQueuedMessage } from '../core/actions.js'
+import { api, socket } from '../core/api.js'
+import { icon, esc, el, fmtNum, fmtTps, clamp, frame, openPopover, closePopover, hasPopover, repositionPopover, toast } from '../core/util.js'
+import { modelLogoHtml, providerLogoHtml } from '../lib/modelLogos.js'
 import {
   openAuthFlowModal, billingMeta, authMethodLabel,
   maskEmailsHtml, redactEmailsPlain, cleanAccountText, handleEmailBlurClick,
-} from './authFlowModal.js'
+} from './modals/authFlowModal.js'
 
 const SLASH_COMMANDS = [
   { cmd: '/handoff', desc: 'Carry thread context cleanly into a fresh thread' },

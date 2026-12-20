@@ -1,7 +1,7 @@
 // src/modelLogos.js — resolves real official SVG brand logos (from /assets/models/*.svg)
 // for AI models and providers across the composer, model picker, settings, and chat metadata.
 
-import { icon, esc } from './util.js'
+import { icon, esc } from '../core/util.js'
 
 // Ordered most-specific first so vendor-prefixed ids like "deepseek/deepseek-r1"
 // or "anthropic/claude-sonnet-4.5" on OpenRouter/Ollama always match the real model brand.

@@ -2,16 +2,16 @@
 // with rollback), Terminal drawer (streams terminal_output), and the Ctrl+K
 // command palette.
 
-import { state, on, setUI, activeSummary, contextCwd, projectById } from '../store.js'
+import { state, on, setUI, activeSummary, contextCwd, projectById } from '../core/store.js'
 import {
   newThread, openThread, openHub, openSettings, toggleUI, openExplorer, fileManagerName, settleThread, stop,
   rewindThread, handoffThread,
-} from '../actions.js'
-import { api } from '../api.js'
-import { icon, esc, el, openPopover, closePopover, toast, fmtTime, relTime } from '../util.js'
-import { providerLogoHtml } from '../modelLogos.js'
-import { openModal } from './modal.js'
-import { openAddProject } from './addProject.js'
+} from '../core/actions.js'
+import { api } from '../core/api.js'
+import { icon, esc, el, openPopover, closePopover, toast, fmtTime, relTime } from '../core/util.js'
+import { providerLogoHtml } from '../lib/modelLogos.js'
+import { openModal } from './modals/modal.js'
+import { openAddProject } from './modals/addProject.js'
 import { HUB_ITEMS, HUB_ICONS } from './hubView.js'
 export { mountTerminalDrawer } from './terminal.js'
 

@@ -2,9 +2,9 @@
 // folder, pick a folder via the OS dialog, open it in File Pilot / File Explorer,
 // and assign a preset icon or uploaded custom image.
 
-import { addProject, updateProject, newThread } from '../actions.js'
-import { api } from '../api.js'
-import { el, icon, esc, basename, toast } from '../util.js'
+import { addProject, updateProject, newThread } from '../../core/actions.js'
+import { api } from '../../core/api.js'
+import { el, icon, esc, basename, toast } from '../../core/util.js'
 import { openModal } from './modal.js'
 import {
   PROJECT_ICON_PRESETS,
@@ -13,7 +13,7 @@ import {
   formatTablerIcon,
   isImageProjectIcon,
   projectTileHtml,
-} from '../projectIcon.js'
+} from '../../lib/projectIcon.js'
 
 function computeBadge(nameStr, pathStr) {
   const raw = (nameStr || '').trim() || basename(pathStr) || 'PR'

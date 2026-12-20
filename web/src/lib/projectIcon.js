@@ -1,7 +1,7 @@
 // src/projectIcon.js — preset Tabler icons, subtle accent tints, and custom
 // uploaded image rendering for project tiles across sidebar, topbar, and modals.
 
-import { icon, esc } from './util.js'
+import { icon, esc } from '../core/util.js'
 
 export const PROJECT_ICON_PRESETS = [
   'folder',

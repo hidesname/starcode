@@ -1,11 +1,11 @@
 // src/components/hubView.js — workspace hub pages for the 5 sidebar sections:
 // Pull requests, Scheduled, Ideas, Skills, and Connectors.
 
-import { api } from '../api.js'
-import { state, on, projectById, setUI, emit } from '../store.js'
-import { openThread, draftInNewThread, openExplorer } from '../actions.js'
-import { icon, esc, relTime, toast, openDropdown, armed } from '../util.js'
-import { projectTileHtml, isImageProjectIcon } from '../projectIcon.js'
+import { api } from '../core/api.js'
+import { state, on, projectById, setUI, emit } from '../core/store.js'
+import { openThread, draftInNewThread, openExplorer } from '../core/actions.js'
+import { icon, esc, relTime, toast, openDropdown, armed } from '../core/util.js'
+import { projectTileHtml, isImageProjectIcon } from '../lib/projectIcon.js'
 import { getTerminalController } from './terminal.js'
 
 export const HUB_ICONS = {

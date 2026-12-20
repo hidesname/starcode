@@ -2,10 +2,10 @@
 // live subscription plan quotas (e.g. Antigravity 5h / weekly remaining) and
 // local per-model token, cost, speed, and response analytics.
 
-import { api } from '../api.js'
-import { icon, esc, el, fmtNum, fmtTps, relTime } from '../util.js'
+import { api } from '../../core/api.js'
+import { icon, esc, el, fmtNum, fmtTps, relTime } from '../../core/util.js'
 import { openModal } from './modal.js'
-import { modelLogoHtml, providerLogoHtml } from '../modelLogos.js'
+import { modelLogoHtml, providerLogoHtml } from '../../lib/modelLogos.js'
 import { maskEmailsHtml, cleanAccountText, handleEmailBlurClick } from './authFlowModal.js'
 
 export const USAGE_ICON = `<svg class="ti" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19v-5"/><path d="M12 19V9"/><path d="M19 19V5"/></svg>`

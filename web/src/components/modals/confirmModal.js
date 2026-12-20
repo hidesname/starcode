@@ -1,7 +1,7 @@
 // src/components/confirmModal.js — matte Starsides confirmation dialogs with
 // optional "Never ask again" persistence.
 
-import { el, icon, esc } from '../util.js'
+import { el, icon, esc } from '../../core/util.js'
 import { openModal } from './modal.js'
 
 /**

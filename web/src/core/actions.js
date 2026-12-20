@@ -7,7 +7,7 @@ import {
   composerSelection, composerPermission, contextCwd, pruneHistory, saveJSON,
 } from './store.js'
 import { toast, basename } from './util.js'
-import { confirmDeleteThreadModal } from './components/confirmModal.js'
+import { confirmDeleteThreadModal } from '../components/modals/confirmModal.js'
 
 let loadSeq = 0
 

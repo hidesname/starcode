@@ -2,10 +2,10 @@
 // breadcrumb, branch indicator, draggable desktop titlebar region, workspace
 // toggles (Terminal / Changes / Info), and custom desktop window controls.
 
-import { state, on, setUI, activeSummary, contextProject } from '../store.js'
-import { renameThread, toggleUI } from '../actions.js'
-import { icon, esc } from '../util.js'
-import { projectTileHtml, isImageProjectIcon } from '../projectIcon.js'
+import { state, on, setUI, activeSummary, contextProject } from '../core/store.js'
+import { renameThread, toggleUI } from '../core/actions.js'
+import { icon, esc } from '../core/util.js'
+import { projectTileHtml, isImageProjectIcon } from '../lib/projectIcon.js'
 import { HUB_META, HUB_ICONS } from './hubView.js'
 
 const WIN_ICON_MIN = `<svg class="win-glyph" viewBox="0 0 12 12" aria-hidden="true"><line x1="2" y1="6" x2="10" y2="6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>`

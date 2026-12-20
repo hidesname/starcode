@@ -1,8 +1,8 @@
 target/
 .star-data/
 .star-toolchain/
+.star-worktrees/
 /Star Code.exe
-/New project/
 *.db
 *.db-shm
 *.db-wal

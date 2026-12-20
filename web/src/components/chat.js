@@ -2,12 +2,12 @@
 // active thread: user bubbles, T3-style live working banner & collapsed
 // activity log, unboxed AI prose, code blocks with copy, inline approvals.
 
-import { state, on, activeSummary, contextProject, contextCwd, providerById, isWorkspaceTrusted } from '../store.js'
-import { decide, send, forkThread, setWorkspaceTrusted } from '../actions.js'
-import { api } from '../api.js'
-import { renderMarkdown } from '../markdown.js'
-import { icon, esc, el, frame, copyText, fmtNum, fmtTime, fmtClock, fmtTps } from '../util.js'
-import { modelLogoHtml } from '../modelLogos.js'
+import { state, on, activeSummary, contextProject, contextCwd, providerById, isWorkspaceTrusted } from '../core/store.js'
+import { decide, send, forkThread, setWorkspaceTrusted } from '../core/actions.js'
+import { api } from '../core/api.js'
+import { renderMarkdown } from '../core/markdown.js'
+import { icon, esc, el, frame, copyText, fmtNum, fmtTime, fmtClock, fmtTps } from '../core/util.js'
+import { modelLogoHtml } from '../lib/modelLogos.js'
 
 function fmtElapsed(ms) {
   const secs = Math.max(0, Math.floor(ms / 1000))
