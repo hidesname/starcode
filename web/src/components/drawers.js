@@ -2,10 +2,10 @@
 // with rollback), Terminal drawer (streams terminal_output), and the Ctrl+K
 // command palette.
 
-import { state, on, setUI, activeSummary, contextCwd, projectById } from '../core/store.js'
+import { state, on, setUI, activeSummary, contextCwd, projectById, isChatMode, isChatThread } from '../core/store.js'
 import {
   newThread, openThread, openHub, openSettings, toggleUI, openExplorer, fileManagerName, settleThread, stop,
-  rewindThread, handoffThread,
+  rewindThread, handoffThread, setAppMode,
 } from '../core/actions.js'
 import { api } from '../core/api.js'
 import { icon, esc, el, openPopover, closePopover } from '../core/util.js'
@@ -179,64 +179,91 @@ export function mountPalette() {
     const gThreads = t('drawers.palette.group.threads')
     const gProjects = t('drawers.palette.group.projects')
     const gProviders = t('drawers.palette.group.providers')
+    const chat = isChatMode()
     const list = [
-      { group: gActions, icon: 'edit', label: t('common.newThread'), hint: '', run: () => newThread(state.route.type === 'new' ? state.route.projectId : s?.projectId || null) },
-      { group: gActions, icon: 'folder-plus', label: t('sidebar.addProject'), run: () => openAddProject() },
-      { group: gActions, icon: 'file-diff', label: state.ui.diffDrawer ? t('drawers.palette.hideChanges') : t('drawers.palette.showChanges'), run: () => toggleUI('diffDrawer') },
-      { group: gActions, icon: 'terminal-2', label: state.ui.terminalDrawer ? t('drawers.palette.hideTerminal') : t('drawers.palette.showTerminal'), run: () => toggleUI('terminalDrawer') },
-      { group: gActions, icon: 'layout-sidebar-right', label: state.ui.infoCard ? t('drawers.palette.hideInfo') : t('drawers.palette.showInfo'), run: () => toggleUI('infoCard') },
-      { group: gActions, icon: 'folder-open', label: t('common.openInFileManager', { app: fileManagerName() }), run: () => openExplorer(contextCwd()) },
+      {
+        group: gActions,
+        icon: chat ? 'code' : 'message-2',
+        label: chat ? t('drawers.palette.switchToCode') : t('drawers.palette.switchToChat'),
+        hint: chat ? t('mode.code') : t('mode.chat'),
+        run: () => setAppMode(chat ? 'code' : 'chat'),
+      },
+      {
+        group: gActions,
+        icon: 'edit',
+        label: chat ? t('common.newChat') : t('common.newThread'),
+        hint: '',
+        run: () => newThread(chat ? null : (state.route.type === 'new' ? state.route.projectId : s?.projectId || null)),
+      },
+    ]
+    if (!chat) {
+      list.push(
+        { group: gActions, icon: 'folder-plus', label: t('sidebar.addProject'), run: () => openAddProject() },
+        { group: gActions, icon: 'file-diff', label: state.ui.diffDrawer ? t('drawers.palette.hideChanges') : t('drawers.palette.showChanges'), run: () => toggleUI('diffDrawer') },
+        { group: gActions, icon: 'terminal-2', label: state.ui.terminalDrawer ? t('drawers.palette.hideTerminal') : t('drawers.palette.showTerminal'), run: () => toggleUI('terminalDrawer') },
+        { group: gActions, icon: 'layout-sidebar-right', label: state.ui.infoCard ? t('drawers.palette.hideInfo') : t('drawers.palette.showInfo'), run: () => toggleUI('infoCard') },
+        { group: gActions, icon: 'folder-open', label: t('common.openInFileManager', { app: fileManagerName() }), run: () => openExplorer(contextCwd()) },
+      )
+    }
+    list.push(
       { group: gActions, icon: 'settings', label: t('drawers.palette.settings'), run: () => openSettings('general') },
       { group: gActions, icon: 'palette', label: t('drawers.palette.settingsAppearance'), run: () => openSettings('appearance') },
       { group: gActions, icon: 'message', label: t('drawers.palette.settingsChat'), run: () => openSettings('chat') },
-      { group: gActions, icon: 'file-diff', label: t('drawers.palette.settingsDiffs'), run: () => openSettings('diffs') },
-      { group: gActions, icon: 'terminal-2', label: t('drawers.palette.settingsTerminal'), run: () => openSettings('terminal') },
       { group: gActions, icon: 'cpu', label: t('drawers.palette.settingsProviders'), run: () => openSettings('providers') },
-      { group: gActions, icon: 'shield-lock', label: t('drawers.palette.settingsAgents'), run: () => openSettings('agents') },
-      { group: gActions, icon: 'server', label: t('drawers.palette.settingsConnections'), run: () => openSettings('connections') },
       { group: gActions, icon: 'adjustments', label: t('drawers.palette.settingsMaintenance'), run: () => openSettings('maintenance') },
-      ...HUB_ITEMS.map((item) => ({
-        group: gWorkspace,
-        iconHtml: HUB_ICONS[item.id],
-        label: hubLabel(item),
-        hint: t('drawers.palette.openSection'),
-        run: () => openHub(item.id),
-      })),
-    ]
+    )
+    if (!chat) {
+      list.push(
+        { group: gActions, icon: 'file-diff', label: t('drawers.palette.settingsDiffs'), run: () => openSettings('diffs') },
+        { group: gActions, icon: 'terminal-2', label: t('drawers.palette.settingsTerminal'), run: () => openSettings('terminal') },
+        { group: gActions, icon: 'shield-lock', label: t('drawers.palette.settingsAgents'), run: () => openSettings('agents') },
+        { group: gActions, icon: 'server', label: t('drawers.palette.settingsConnections'), run: () => openSettings('connections') },
+        ...HUB_ITEMS.map((item) => ({
+          group: gWorkspace,
+          iconHtml: HUB_ICONS[item.id],
+          label: hubLabel(item),
+          hint: t('drawers.palette.openSection'),
+          run: () => openHub(item.id),
+        })),
+      )
+    }
     if (s && (s.status === 'running' || s.status === 'waiting-approval')) {
       list.unshift({ group: gActions, icon: 'player-stop', label: t('drawers.palette.stopRun'), run: () => stop() })
     }
     if (s && s.status !== 'settled') list.push({ group: gActions, icon: 'archive', label: t('drawers.palette.settleThis'), run: () => settleThread(s.id) })
-    if (s) list.push({ group: gActions, icon: 'git-branch', label: t('drawers.palette.handoff'), hint: '/handoff', run: () => handoffThread(s.id) })
+    if (s && !chat) list.push({ group: gActions, icon: 'git-branch', label: t('drawers.palette.handoff'), hint: '/handoff', run: () => handoffThread(s.id) })
     for (const th of state.threads) {
-      const p = th.projectId ? projectById(th.projectId) : null
+      const thChat = isChatThread(th)
+      const p = !thChat && th.projectId ? projectById(th.projectId) : null
       const rel = fmtRelTime(th.updatedAt, { short: true })
       list.push({
         group: gThreads,
-        icon: th.status === 'settled' ? 'archive' : 'message',
-        label: th.title || t('common.untitledThread'),
-        hint: p ? t('drawers.palette.threadHint', { project: bidi(p.name), time: rel }) : rel,
+        icon: th.status === 'settled' ? 'archive' : (thChat ? 'message-2' : 'message'),
+        label: th.title || (thChat ? t('common.untitledChat') : t('common.untitledThread')),
+        hint: thChat ? `${t('mode.chat')} · ${rel}` : (p ? t('drawers.palette.threadHint', { project: bidi(p.name), time: rel }) : rel),
         run: () => openThread(th.id),
       })
     }
-    const orderedProjects = state.projects.slice()
-    const pOrder = state.settings?.projectOrder || 'recent'
-    if (pOrder === 'name') {
-      const col = collator()
-      orderedProjects.sort((a, b) => col.compare(a.name, b.name))
-    } else if (pOrder === 'created') {
-      orderedProjects.sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0))
-    } else {
-      const latestFor = (p) => {
-        const ts = state.threads
-          .filter((th) => th.projectId === p.id)
-          .reduce((m, th) => Math.max(m, Date.parse(th.updatedAt) || 0), 0)
-        return ts || Date.parse(p.createdAt || 0) || 0
+    if (!chat) {
+      const orderedProjects = state.projects.slice()
+      const pOrder = state.settings?.projectOrder || 'recent'
+      if (pOrder === 'name') {
+        const col = collator()
+        orderedProjects.sort((a, b) => col.compare(a.name, b.name))
+      } else if (pOrder === 'created') {
+        orderedProjects.sort((a, b) => Date.parse(b.createdAt || 0) - Date.parse(a.createdAt || 0))
+      } else {
+        const latestFor = (p) => {
+          const ts = state.threads
+            .filter((th) => th.projectId === p.id)
+            .reduce((m, th) => Math.max(m, Date.parse(th.updatedAt) || 0), 0)
+          return ts || Date.parse(p.createdAt || 0) || 0
+        }
+        orderedProjects.sort((a, b) => latestFor(b) - latestFor(a))
       }
-      orderedProjects.sort((a, b) => latestFor(b) - latestFor(a))
-    }
-    for (const p of orderedProjects) {
-      list.push({ group: gProjects, icon: 'folder', label: p.name, hint: t('common.newThread'), run: () => newThread(p.id) })
+      for (const p of orderedProjects) {
+        list.push({ group: gProjects, icon: 'folder', label: p.name, hint: t('common.newThread'), run: () => newThread(p.id) })
+      }
     }
     for (const p of state.providers) {
       list.push({

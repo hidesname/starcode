@@ -20,9 +20,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use star_protocol::{
-    ApprovalRequest, ApprovalState, ChatMessage, MessageAttachment, MessageRole, ModelDescriptor,
-    PermissionMode, ProviderConfig, ProviderKind, ProviderView, SkillItem, SshHostConfig, TodoItem,
-    ToolStep, TurnMode,
+    AnswerQuestionRequest, ApprovalRequest, ApprovalState, ChatMessage, MessageAttachment,
+    MessageRole, ModelDescriptor, PermissionMode, ProviderConfig, ProviderKind, ProviderView,
+    QuestionPrompt, SkillItem, SshHostConfig, TodoItem, ToolStep, TurnMode,
 };
 use star_workspace::instructions::WorkspaceInstructions;
 use tokio::sync::{mpsc, watch};
@@ -78,6 +78,12 @@ pub enum AgentEvent {
 #[async_trait]
 pub trait ApprovalGate: Send + Sync {
     async fn request_approval(&self, req: ApprovalRequest) -> bool;
+
+    /// Ask the user one or more structured clarifying questions and wait for their answers.
+    /// Returns `None` if no interactive UI gate is attached or the turn was cancelled.
+    async fn ask_question(&self, _req: QuestionPrompt) -> Option<AnswerQuestionRequest> {
+        None
+    }
 }
 
 /// Gate that approves everything (useful for tests / full-access runs).
@@ -145,6 +151,8 @@ pub struct RunRequest {
     pub data_dir: Option<PathBuf>,
     /// Discovered skills available to the `load_skill` tool (trust-filtered for project skills).
     pub skills: Vec<SkillItem>,
+    /// When true (Chat mode), run a pure conversational turn with all coding/workspace/SSH/MCP tools disabled.
+    pub pure_chat: bool,
 }
 
 /// Result of [`ProviderRunner::probe_provider`] (`POST /api/providers/{id}/test`).
@@ -341,6 +349,14 @@ impl TurnCtx {
     }
 
     pub fn cwd(&self) -> PathBuf {
+        if self.req.pure_chat {
+            if let Some(ref data_dir) = self.req.data_dir {
+                let sandbox = data_dir.join("chat-workspace");
+                let _ = std::fs::create_dir_all(&sandbox);
+                return sandbox;
+            }
+            return std::env::temp_dir();
+        }
         match self.req.cwd.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(c) => PathBuf::from(c),
             None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
@@ -514,6 +530,37 @@ pub(crate) fn system_prompt(ctx: &TurnCtx) -> String {
     {
         return custom.to_string();
     }
+    if ctx.req.pure_chat {
+        let mut s = String::from(
+            "You are Star Code in Chat mode — a helpful, clear, and direct AI assistant.\n\
+             Respond conversationally in clean Markdown. Coding, filesystem, shell, SSH, and workspace tools are disabled in Chat mode; \
+             answer directly from your knowledge, the conversation, and any attached images.\n\
+             When you genuinely need a clarifying preference or choice from the user before answering, call `ask_question` \
+             with concise multiple-choice options (prefix a recommended option with `(Recommended)`; do not add an 'Other' option since the UI adds one automatically).",
+        );
+        let extra: Vec<&str> = ctx
+            .req
+            .history
+            .iter()
+            .filter(|m| m.role == MessageRole::System && !m.text.trim().is_empty())
+            .map(|m| m.text.as_str())
+            .collect();
+        if !extra.is_empty() {
+            s.push_str("\n\n");
+            s.push_str(&extra.join("\n\n"));
+        }
+        if let Some(instr) = ctx
+            .req
+            .custom_instructions
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            s.push_str("\n\nUser custom instructions:\n");
+            s.push_str(instr);
+        }
+        return s;
+    }
     let mut s = format!(
         "You are Star Code, an expert autonomous software engineering agent.\n\
          Working directory: {}\nOperating system: {}\n\n\
@@ -521,10 +568,11 @@ pub(crate) fn system_prompt(ctx: &TurnCtx) -> String {
          - `read_file`, `edit_file` (surgical search/replace with fuzzy seek & atomic multi-edits), \
            `apply_patch` (atomic multi-file *** Begin Patch updates), `write_file` (new files/full rewrites)\n\
          - `grep_search` (fast .gitignore-aware regex/literal search), `glob` (file discovery sorted by recent modification), `list_dir`\n\
-         - `run_command`, `web_search`, `spawn_subagent`, `update_todo_list`, `load_skill`\n\
+         - `run_command`, `web_search`, `spawn_subagent`, `update_todo_list`, `load_skill`, `ask_question`\n\
          - Built-in SSH tools (`ssh_list_hosts`, `ssh_exec`, `ssh_install`, `ssh_read_file`, `ssh_write_file`, `ssh_edit_file`) for saved remote servers.\n\
          Always prefer `edit_file` or `apply_patch` over `write_file` when modifying existing files, and ALWAYS call `read_file` before `edit_file`. \
          Use `grep_search` and `glob` instead of shelling out to grep/find. Use `update_todo_list` on multi-step tasks to keep the user updated. \
+         Use `ask_question` whenever you need a clarifying choice or user decision before proceeding (put a recommended option first prefixed with `(Recommended)` and omit 'Other' — the UI adds numbers and 'Other' automatically). \
          Use `spawn_subagent` when a task benefits from focused parallel codebase research or audits. \
          Relative paths resolve against the working directory. Verify edits with builds/tests when useful, and reply with a concise summary.",
         ctx.cwd().display(),

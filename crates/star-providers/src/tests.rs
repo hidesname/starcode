@@ -77,6 +77,7 @@ fn request(p: ProviderConfig, cwd: &std::path::Path, mode: PermissionMode, promp
         mcp_pool: None,
         data_dir: None,
         skills: vec![],
+        pure_chat: false,
     }
 }
 
@@ -255,7 +256,8 @@ fn approval_policy_matrix() {
     assert!(needs_approval(&s, tools::EDIT_FILE) && needs_approval(&s, tools::APPLY_PATCH) && needs_approval(&s, tools::SSH_EDIT_FILE));
     assert!(!needs_approval(&a, tools::EDIT_FILE) && !needs_approval(&a, tools::APPLY_PATCH));
     assert!(!needs_approval(&s, tools::GREP_SEARCH) && !needs_approval(&s, tools::GLOB));
-    assert_eq!(tools::tool_specs().len(), 18);
+    assert!(!needs_approval(&s, tools::ASK_QUESTION));
+    assert_eq!(tools::tool_specs().len(), 19);
 }
 
 // ====================================================================== discovery / views
@@ -466,7 +468,7 @@ async fn openai_agent_loop_with_tools_and_approval() {
     assert_eq!(reqs.len(), 2);
     assert!(reqs[0].0.starts_with("POST /v1/chat/completions"));
     assert_eq!(reqs[0].1["stream"], json!(true));
-    assert_eq!(reqs[0].1["tools"].as_array().unwrap().len(), 18);
+    assert_eq!(reqs[0].1["tools"].as_array().unwrap().len(), 19);
     let msgs = reqs[1].1["messages"].as_array().unwrap();
     assert_eq!(msgs[0]["role"], "system");
     assert_eq!(msgs[1]["content"], "write hello");
@@ -751,7 +753,7 @@ async fn gemini_end_to_end_uses_key_query() {
     let reqs = seen.lock().unwrap();
     assert!(reqs[0].0.contains("/v1beta/models/test-model:streamGenerateContent?alt=sse&key=gkey"));
     assert_eq!(reqs[0].1["generationConfig"]["thinkingConfig"]["thinkingBudget"], 1024);
-    assert!(reqs[0].1["tools"][0]["functionDeclarations"].as_array().unwrap().len() == 18);
+    assert!(reqs[0].1["tools"][0]["functionDeclarations"].as_array().unwrap().len() == 19);
 }
 
 // ====================================================================== CLI parsers
@@ -1350,6 +1352,66 @@ fn cli_ssh_mcp_wiring_for_claude_codex_and_prompt() {
     assert!(prompt.contains("ssh_install"));
 
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn pure_chat_disables_tools_and_switches_prompts() {
+    let dir = temp_dir("pure-chat");
+    let p = provider(ProviderKind::OpenaiCompatible, None, Some("k"));
+    let mut req = request(p, &dir, PermissionMode::FullAccess, "Explain quantum tunneling simply.");
+    req.pure_chat = true;
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let (_cancel_tx, cancel_rx) = watch::channel(false);
+    let ctx = TurnCtx::new(
+        req,
+        tx,
+        Arc::new(AutoApprove),
+        cancel_rx,
+        reqwest::Client::new(),
+        vec![],
+    );
+    let specs = tools::tool_specs_for(&ctx);
+    assert_eq!(specs.len(), 1, "pure chat must expose only ask_question (zero coding tools)");
+    assert_eq!(specs[0].name, tools::ASK_QUESTION);
+    let sys = system_prompt(&ctx);
+    assert!(sys.contains("Chat mode"));
+    assert!(!sys.contains("edit_file"));
+    assert!(!sys.contains("Working directory:"));
+    let cli_p = cli::cli_prompt(&ctx, 10_000);
+    assert!(cli_p.contains("<chat_mode>"));
+    assert!(!cli_p.contains("<plan_mode>"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn ask_question_parse_and_format_works() {
+    let args = serde_json::json!({
+        "questions": [{
+            "question": "Pick a database",
+            "options": ["(Recommended) SQLite", "PostgreSQL"],
+            "is_multi_select": false
+        }]
+    });
+    let parsed = tools::parse_question_items(&args).unwrap();
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].question, "Pick a database");
+    assert_eq!(parsed[0].options.len(), 2);
+
+    let formatted = tools::format_question_answers(&star_protocol::AnswerQuestionRequest {
+        answers: vec![star_protocol::QuestionAnswerItem {
+            question: "Pick a database".into(),
+            selected: vec!["SQLite".into()],
+            custom_text: None,
+        }],
+        dismissed: false,
+    });
+    assert!(formatted.contains("Pick a database -> SQLite"));
+
+    let dismissed = tools::format_question_answers(&star_protocol::AnswerQuestionRequest {
+        answers: vec![],
+        dismissed: true,
+    });
+    assert!(dismissed.contains("dismissed"));
 }
 
 /// Manual smoke test against locally installed CLIs:

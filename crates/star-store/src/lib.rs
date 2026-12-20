@@ -17,7 +17,7 @@ use star_protocol::{
     ModelDescriptor, ModelSelection, ModelUsageStat, OwnerConfigView, PermissionMode, Project,
     ProjectScript, ProviderAccountSecret, ProviderAccountView, ProviderAuthState,
     ProviderCapabilities, ProviderConfig, ProviderKind, ScheduledTask, SshAuthKind, SshHostConfig,
-    SshHostView, ThreadDetail, ThreadStatus, ThreadSummary, ToolStep, TurnMode, UpdateIdeaRequest,
+    SshHostView, ThreadDetail, ThreadKind, ThreadStatus, ThreadSummary, ToolStep, TurnMode, UpdateIdeaRequest,
     UpdateProjectRequest, UpdateScheduledTaskRequest, UpsertConnectorRequest,
     UpsertProviderRequest, UpsertSshHostRequest,
 };
@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS projects (
 CREATE TABLE IF NOT EXISTS threads (
     id              TEXT PRIMARY KEY,
     project_id      TEXT REFERENCES projects(id) ON DELETE CASCADE,
+    kind            TEXT NOT NULL DEFAULT 'code',
     title           TEXT NOT NULL,
     branch          TEXT,
     worktree_path   TEXT,
@@ -295,6 +296,7 @@ impl StarStore {
         conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;")?;
         conn.execute_batch(SCHEMA)?;
         ensure_project_columns(&conn)?;
+        ensure_thread_columns(&conn)?;
         ensure_message_columns(&conn)?;
         ensure_checkpoint_columns(&conn)?;
         let _prev_version: i64 = conn
@@ -491,6 +493,7 @@ impl StarStore {
             checkpoints: self.list_checkpoints(id)?,
             todos: Vec::new(),
             queued_messages: Vec::new(),
+            pending_questions: Vec::new(),
         })
     }
 
@@ -498,9 +501,14 @@ impl StarStore {
     /// `AppSettings` defaults. Worktree creation is the server's job; set `branch` /
     /// `worktree_path` afterwards via [`StarStore::update_thread`].
     pub fn create_thread(&self, req: &CreateThreadRequest) -> Result<ThreadSummary> {
-        if let Some(pid) = &req.project_id {
-            self.get_project(pid)?;
-        }
+        let project_id = if req.kind == ThreadKind::Chat {
+            None
+        } else {
+            if let Some(pid) = &req.project_id {
+                self.get_project(pid)?;
+            }
+            req.project_id.clone()
+        };
         let settings = self.get_settings()?;
         let selection = req.model_selection.clone().unwrap_or_else(|| ModelSelection {
             provider_id: settings.default_provider_id.clone(),
@@ -508,22 +516,28 @@ impl StarStore {
             effort: Some(settings.default_effort.clone()).filter(|e| !e.is_empty()),
         });
         let mode = req.permission_mode.clone().unwrap_or(settings.default_permission_mode.clone());
+        let default_title = if req.kind == ThreadKind::Chat {
+            "New chat"
+        } else {
+            "New thread"
+        };
         let title = req
             .title
             .as_deref()
             .map(str::trim)
             .filter(|t| !t.is_empty())
-            .unwrap_or("New thread")
+            .unwrap_or(default_title)
             .to_string();
         let id = new_id();
         let now = now_rfc3339();
         self.conn().execute(
-            "INSERT INTO threads(id, project_id, title, branch, worktree_path, status, provider_id,
+            "INSERT INTO threads(id, project_id, kind, title, branch, worktree_path, status, provider_id,
                                  model_id, effort, permission_mode, created_at, updated_at)
-             VALUES(?1,?2,?3,NULL,NULL,?4,?5,?6,?7,?8,?9,?9)",
+             VALUES(?1,?2,?3,?4,NULL,NULL,?5,?6,?7,?8,?9,?10,?10)",
             params![
                 id,
-                req.project_id,
+                project_id,
+                enum_str(&req.kind)?,
                 title,
                 enum_str(&ThreadStatus::Idle)?,
                 selection.provider_id,
@@ -872,12 +886,13 @@ impl StarStore {
             let conn = self.conn();
             let tx = conn.unchecked_transaction()?;
             tx.execute(
-                "INSERT INTO threads(id, project_id, title, branch, worktree_path, status, provider_id,
+                "INSERT INTO threads(id, project_id, kind, title, branch, worktree_path, status, provider_id,
                                      model_id, effort, permission_mode, created_at, updated_at)
-                 VALUES(?1,?2,?3,NULL,NULL,?4,?5,?6,?7,?8,?9,?9)",
+                 VALUES(?1,?2,?3,?4,NULL,NULL,?5,?6,?7,?8,?9,?10,?10)",
                 params![
                     new_thread_id,
                     src_thread.project_id,
+                    enum_str(&src_thread.kind)?,
                     fork_title,
                     enum_str(&ThreadStatus::Idle)?,
                     src_thread.model_selection.provider_id,
@@ -2715,24 +2730,41 @@ fn row_to_project(row: &Row<'_>) -> rusqlite::Result<Project> {
     })
 }
 
-const THREAD_SELECT: &str = "SELECT t.id, t.project_id, t.title, t.branch, t.worktree_path, t.status, t.provider_id,
+fn ensure_thread_columns(conn: &Connection) -> Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(threads)")?;
+    let cols: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !cols.iter().any(|c| c == "kind") {
+        conn.execute("ALTER TABLE threads ADD COLUMN kind TEXT NOT NULL DEFAULT 'code'", [])?;
+    }
+    Ok(())
+}
+
+const THREAD_SELECT: &str = "SELECT t.id, t.project_id, t.kind, t.title, t.branch, t.worktree_path, t.status, t.provider_id,
         t.model_id, t.effort, t.permission_mode, t.updated_at, t.created_at,
         (SELECT COUNT(*) FROM approvals a WHERE a.thread_id = t.id AND a.state = 'pending') AS pending
      FROM threads t";
 
 fn row_to_thread(row: &Row<'_>) -> rusqlite::Result<ThreadSummary> {
+    let raw_kind: Option<String> = row.get(2)?;
+    let kind = raw_kind
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<ThreadKind>(&format!("\"{s}\"")).ok())
+        .unwrap_or(ThreadKind::Code);
     Ok(ThreadSummary {
         id: row.get(0)?,
         project_id: row.get(1)?,
-        title: row.get(2)?,
-        branch: row.get(3)?,
-        worktree_path: row.get(4)?,
-        status: parse_col(row, 5)?,
-        model_selection: ModelSelection { provider_id: row.get(6)?, model_id: row.get(7)?, effort: row.get(8)? },
-        permission_mode: parse_col(row, 9)?,
-        updated_at: row.get(10)?,
-        created_at: row.get(11)?,
-        pending_approvals: row.get::<_, i64>(12)?.max(0) as u32,
+        kind,
+        title: row.get(3)?,
+        branch: row.get(4)?,
+        worktree_path: row.get(5)?,
+        status: parse_col(row, 6)?,
+        model_selection: ModelSelection { provider_id: row.get(7)?, model_id: row.get(8)?, effort: row.get(9)? },
+        permission_mode: parse_col(row, 10)?,
+        updated_at: row.get(11)?,
+        created_at: row.get(12)?,
+        pending_approvals: row.get::<_, i64>(13)?.max(0) as u32,
     })
 }
 

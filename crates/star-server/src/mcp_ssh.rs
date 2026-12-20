@@ -17,10 +17,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use star_protocol::{SshExecResult, SshHostConfig, SshHostView};
+use star_protocol::{QuestionPrompt, SshExecResult, SshHostConfig, SshHostView};
 use star_providers::tools::{
-    SSH_EDIT_FILE, SSH_EXEC, SSH_INSTALL, SSH_LIST_HOSTS, SSH_READ_FILE, SSH_WRITE_FILE,
-    format_ssh_err, parse_edit_specs, resolve_ssh_host_from_list, ssh_tool_specs,
+    ASK_QUESTION, SSH_EDIT_FILE, SSH_EXEC, SSH_INSTALL, SSH_LIST_HOSTS, SSH_READ_FILE,
+    SSH_WRITE_FILE, ask_question_tool_spec, format_question_answers, format_ssh_err,
+    parse_edit_specs, parse_question_items, resolve_ssh_host_from_list, ssh_tool_specs,
 };
 
 use crate::state::AppState;
@@ -141,6 +142,37 @@ async fn call_tool(state: &AppState, name: &str, args: &Value) -> Value {
     let str_arg = |k: &str| args.get(k).and_then(Value::as_str).map(str::to_string);
 
     match name {
+        ASK_QUESTION => {
+            let questions = match parse_question_items(args) {
+                Ok(q) => q,
+                Err(msg) => return tool_result(msg, true),
+            };
+            let thread_id = str_arg("thread_id")
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .or_else(|| state.active_thread_id_hint());
+            let Some(thread_id) = thread_id else {
+                return tool_result(
+                    "No active Star Code thread found to display the question prompt.".into(),
+                    true,
+                );
+            };
+            let cancel_rx = state.cancel_rx_for_thread(&thread_id);
+            let prompt = QuestionPrompt {
+                id: star_store::new_id(),
+                thread_id,
+                run_id: "mcp".into(),
+                questions,
+                created_at: star_store::now_rfc3339(),
+            };
+            match state.ask_user_question(prompt, cancel_rx).await {
+                Some(ans) => tool_result(format_question_answers(&ans), false),
+                None => tool_result(
+                    "The question prompt was cancelled or timed out. Proceed with reasonable assumptions.".into(),
+                    false,
+                ),
+            }
+        }
         SSH_LIST_HOSTS => {
             if saved.is_empty() {
                 return tool_result(
@@ -299,7 +331,7 @@ async fn call_tool(state: &AppState, name: &str, args: &Value) -> Value {
         }
         other => tool_result(
             format!(
-                "Unknown SSH MCP tool '{other}'. Available tools: ssh_list_hosts, ssh_exec, ssh_install, ssh_read_file, ssh_write_file, ssh_edit_file."
+                "Unknown Star Code MCP tool '{other}'. Available tools: ask_question, ssh_list_hosts, ssh_exec, ssh_install, ssh_read_file, ssh_write_file, ssh_edit_file."
             ),
             true,
         ),
@@ -338,13 +370,22 @@ async fn handle_one(state: &AppState, msg: &Value) -> Option<Value> {
                         "name": "star-ssh",
                         "version": env!("CARGO_PKG_VERSION"),
                     },
-                    "instructions": "Use ssh_list_hosts, ssh_exec, ssh_install, ssh_read_file, and ssh_write_file to manage Star Code's saved SSH servers directly."
+                    "instructions": "Use ask_question to ask the user structured multiple-choice clarifying questions inside Star Code's UI, and ssh_* tools to manage Star Code's saved SSH servers directly."
                 }),
             ))
         }
         "ping" => Some(rpc_ok(id, json!({}))),
         "tools/list" => {
-            let tools: Vec<Value> = ssh_tool_specs()
+            let enable_ssh = state
+                .store
+                .get_settings()
+                .map(|s| s.enable_ssh_tools)
+                .unwrap_or(true);
+            let mut specs = vec![ask_question_tool_spec()];
+            if enable_ssh {
+                specs.extend(ssh_tool_specs());
+            }
+            let tools: Vec<Value> = specs
                 .into_iter()
                 .map(|t| {
                     json!({

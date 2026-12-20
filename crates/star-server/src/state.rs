@@ -1,10 +1,10 @@
 use crate::auth_manager::AuthFlowManager;
 use async_trait::async_trait;
 use star_protocol::{
-    ApprovalId, ApprovalRequest, ApprovalState, AuthMethodKind, BillingSource, BootstrapSnapshot,
-    ChatMessage, ProviderAccountView, ProviderAuthState, ProviderId, ProviderQuotaSnapshot,
-    ProviderView, QueuedMessageView, SendMessageRequest, ServerEvent, ThreadId, ThreadStatus,
-    TodoItem, UpdateCheckResult,
+    AnswerQuestionRequest, ApprovalId, ApprovalRequest, ApprovalState, AuthMethodKind,
+    BillingSource, BootstrapSnapshot, ChatMessage, ProviderAccountView, ProviderAuthState,
+    ProviderId, ProviderQuotaSnapshot, ProviderView, QuestionPrompt, QueuedMessageView,
+    SendMessageRequest, ServerEvent, ThreadId, ThreadStatus, TodoItem, UpdateCheckResult,
 };
 use star_providers::auth::oauth::{is_token_expired, needs_token_refresh, refresh_oauth_token};
 use star_providers::auth::registry::is_github_models;
@@ -54,6 +54,7 @@ pub struct AppState {
     pub thread_todos: Arc<Mutex<HashMap<ThreadId, Vec<TodoItem>>>>,
     pub queued_turns: Arc<Mutex<HashMap<ThreadId, Vec<QueuedTurn>>>>,
     pub pending_approvals: Arc<Mutex<HashMap<ApprovalId, oneshot::Sender<bool>>>>,
+    pub pending_questions: Arc<Mutex<HashMap<String, (QuestionPrompt, oneshot::Sender<AnswerQuestionRequest>)>>>,
     pub provider_auth: Arc<Mutex<HashMap<ProviderId, ProviderAuthInfo>>>,
     pub provider_quotas: Arc<Mutex<HashMap<ProviderId, u8>>>,
     pub quota_snapshots: Arc<Mutex<Vec<ProviderQuotaSnapshot>>>,
@@ -118,6 +119,7 @@ impl AppState {
             thread_todos: Arc::new(Mutex::new(HashMap::new())),
             queued_turns: Arc::new(Mutex::new(HashMap::new())),
             pending_approvals: Arc::new(Mutex::new(HashMap::new())),
+            pending_questions: Arc::new(Mutex::new(HashMap::new())),
             provider_auth: Arc::new(Mutex::new(HashMap::new())),
             provider_quotas: Arc::new(Mutex::new(HashMap::new())),
             quota_snapshots: Arc::new(Mutex::new(Vec::new())),
@@ -727,6 +729,142 @@ impl AppState {
         }
         Ok(updated)
     }
+
+    pub fn pending_questions_for_thread(&self, thread_id: &str) -> Vec<QuestionPrompt> {
+        let Ok(map) = self.pending_questions.lock() else {
+            return Vec::new();
+        };
+        let mut out: Vec<QuestionPrompt> = map
+            .values()
+            .filter(|(p, _)| p.thread_id == thread_id)
+            .map(|(p, _)| p.clone())
+            .collect();
+        out.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+        out
+    }
+
+    pub fn active_thread_id_hint(&self) -> Option<String> {
+        let runs = self.active_runs.lock().ok()?;
+        if runs.len() == 1 {
+            return runs.keys().next().cloned();
+        }
+        runs.keys().next().cloned()
+    }
+
+    pub fn cancel_rx_for_thread(&self, thread_id: &str) -> Option<watch::Receiver<bool>> {
+        self.active_runs
+            .lock()
+            .ok()
+            .and_then(|runs| runs.get(thread_id).map(|tx| tx.subscribe()))
+    }
+
+    pub fn resolve_question(&self, question_id: &str, answer: AnswerQuestionRequest) -> anyhow::Result<QuestionPrompt> {
+        let entry = self
+            .pending_questions
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Question registry unavailable"))?
+            .remove(question_id);
+        let Some((prompt, tx)) = entry else {
+            anyhow::bail!("Question not found or already answered: {question_id}");
+        };
+        let _ = tx.send(answer);
+        self.broadcast(ServerEvent::QuestionResolved {
+            thread_id: prompt.thread_id.clone(),
+            question_id: prompt.id.clone(),
+        });
+        Ok(prompt)
+    }
+
+    pub fn cancel_questions_for_thread(&self, thread_id: &str) {
+        let removed: Vec<(QuestionPrompt, oneshot::Sender<AnswerQuestionRequest>)> = {
+            let Ok(mut map) = self.pending_questions.lock() else {
+                return;
+            };
+            let ids: Vec<String> = map
+                .iter()
+                .filter(|(_, (p, _))| p.thread_id == thread_id)
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.into_iter().filter_map(|id| map.remove(&id)).collect()
+        };
+        for (prompt, tx) in removed {
+            let _ = tx.send(AnswerQuestionRequest {
+                answers: Vec::new(),
+                dismissed: true,
+            });
+            self.broadcast(ServerEvent::QuestionResolved {
+                thread_id: prompt.thread_id,
+                question_id: prompt.id,
+            });
+        }
+    }
+
+    pub async fn ask_user_question(
+        &self,
+        mut prompt: QuestionPrompt,
+        cancel: Option<watch::Receiver<bool>>,
+    ) -> Option<AnswerQuestionRequest> {
+        if let Some(ref rx) = cancel {
+            if *rx.borrow() {
+                return None;
+            }
+        }
+        if prompt.id.is_empty() {
+            prompt.id = star_store::new_id();
+        }
+        if prompt.created_at.is_empty() {
+            prompt.created_at = star_store::now_rfc3339();
+        }
+        let qid = prompt.id.clone();
+        let tid = prompt.thread_id.clone();
+        let (tx, rx) = oneshot::channel();
+        {
+            let Ok(mut map) = self.pending_questions.lock() else {
+                return None;
+            };
+            map.insert(qid.clone(), (prompt.clone(), tx));
+        }
+        self.broadcast(ServerEvent::QuestionPrompt { prompt });
+
+        let timeout = tokio::time::sleep(std::time::Duration::from_secs(900));
+        tokio::pin!(timeout);
+
+        let result = match cancel {
+            Some(mut cancel_rx) => {
+                tokio::select! {
+                    res = rx => res.ok(),
+                    _ = async {
+                        while !*cancel_rx.borrow() {
+                            if cancel_rx.changed().await.is_err() {
+                                break;
+                            }
+                        }
+                    } => None,
+                    _ = &mut timeout => None,
+                }
+            }
+            None => {
+                tokio::select! {
+                    res = rx => res.ok(),
+                    _ = &mut timeout => None,
+                }
+            }
+        };
+
+        let still_present = self
+            .pending_questions
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(&qid))
+            .is_some();
+        if still_present {
+            self.broadcast(ServerEvent::QuestionResolved {
+                thread_id: tid,
+                question_id: qid,
+            });
+        }
+        result
+    }
 }
 
 /// Bridges `star_providers::ApprovalGate` into SQLite persistence + live WebSocket approval cards.
@@ -794,6 +932,12 @@ impl ApprovalGate for ServerApprovalGate {
 
         approved
     }
+
+    async fn ask_question(&self, req: QuestionPrompt) -> Option<AnswerQuestionRequest> {
+        self.state
+            .ask_user_question(req, Some(self.cancel.clone()))
+            .await
+    }
 }
 
 #[cfg(test)]
@@ -839,6 +983,7 @@ mod tests {
         let bound_thread = store
             .create_thread(&star_protocol::CreateThreadRequest {
                 project_id: Some(project.id),
+                kind: star_protocol::ThreadKind::Code,
                 title: Some("Bound".into()),
                 model_selection: None,
                 permission_mode: None,
@@ -852,6 +997,53 @@ mod tests {
 
         assert!(state.resolve_thread_cwd_checked(&bound_thread.id).is_err());
         assert!(state.resolve_thread_cwd_checked(&projectless_thread.id).is_ok());
+    }
+
+    #[tokio::test]
+    async fn question_prompt_resolves_and_cancels_cleanly() {
+        let store = Arc::new(StarStore::in_memory().unwrap());
+        let thread = store.create_thread(&serde_json::from_str("{}").unwrap()).unwrap();
+        let state = AppState::new(store, PathBuf::new());
+        let mut events = state.events_tx.subscribe();
+
+        let prompt = QuestionPrompt {
+            id: "q-1".into(),
+            thread_id: thread.id.clone(),
+            run_id: "r-1".into(),
+            questions: vec![star_protocol::QuestionItem {
+                question: "Which mode?".into(),
+                options: vec!["(Recommended) Fast".into(), "Deep".into()],
+                is_multi_select: false,
+            }],
+            created_at: String::new(),
+        };
+        let state_bg = state.clone();
+        let waiter = tokio::spawn(async move { state_bg.ask_user_question(prompt, None).await });
+
+        match events.recv().await.unwrap() {
+            ServerEvent::QuestionPrompt { prompt } => assert_eq!(prompt.id, "q-1"),
+            other => panic!("expected QuestionPrompt, got {other:?}"),
+        }
+        assert_eq!(state.pending_questions_for_thread(&thread.id).len(), 1);
+
+        state
+            .resolve_question(
+                "q-1",
+                AnswerQuestionRequest {
+                    answers: vec![star_protocol::QuestionAnswerItem {
+                        question: "Which mode?".into(),
+                        selected: vec!["Fast".into()],
+                        custom_text: None,
+                    }],
+                    dismissed: false,
+                },
+            )
+            .unwrap();
+
+        let ans = waiter.await.unwrap().expect("answer received");
+        assert!(!ans.dismissed);
+        assert_eq!(ans.answers[0].selected, vec!["Fast".to_string()]);
+        assert!(state.pending_questions_for_thread(&thread.id).is_empty());
     }
 
     #[test]

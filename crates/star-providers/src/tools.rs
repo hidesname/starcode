@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 use star_protocol::{
-    PermissionMode, SubagentChatEntry, SubagentStepMeta, TodoItem, TodoStatus, ToolStep,
-    ToolStepStatus, TurnMode,
+    AnswerQuestionRequest, PermissionMode, QuestionItem, QuestionPrompt, SubagentChatEntry,
+    SubagentStepMeta, TodoItem, TodoStatus, ToolStep, ToolStepStatus, TurnMode,
 };
 use tokio::io::AsyncReadExt;
 
@@ -27,6 +27,7 @@ pub const WEB_SEARCH: &str = "web_search";
 pub const SPAWN_SUBAGENT: &str = "spawn_subagent";
 pub const LOAD_SKILL: &str = "load_skill";
 pub const UPDATE_TODO_LIST: &str = "update_todo_list";
+pub const ASK_QUESTION: &str = "ask_question";
 pub const MCP_SEARCH_TOOLS: &str = "mcp_search_tools";
 pub const MCP_CALL_TOOL: &str = "mcp_call_tool";
 pub const SSH_LIST_HOSTS: &str = "ssh_list_hosts";
@@ -61,6 +62,116 @@ impl ToolSpec {
             parameters,
         }
     }
+}
+
+/// Tool schema for Star Code's interactive multiple-choice question prompt (`ask_question`),
+/// shared between native HTTP providers and Star Code's loopback MCP server for wrapped CLI harnesses.
+pub fn ask_question_tool_spec() -> ToolSpec {
+    ToolSpec::builtin(
+        ASK_QUESTION,
+        "Ask the user 1–4 concise multiple-choice clarifying questions in Star Code's interactive question panel above the composer and wait for their answers. Do not number options or include an 'Other' option — Star Code adds both automatically. Put a recommended option first prefixed with '(Recommended)'.",
+        json!({
+            "type": "object",
+            "properties": {
+                "questions": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 4,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "question": { "type": "string", "description": "Clear, concise question for the user." },
+                            "options": {
+                                "type": "array",
+                                "minItems": 2,
+                                "maxItems": 6,
+                                "items": { "type": "string" },
+                                "description": "Unnumbered choices without an 'Other' option. Prefix the recommended choice with '(Recommended)'."
+                            },
+                            "is_multi_select": { "type": "boolean", "description": "Whether the user can pick multiple options (default false)." }
+                        },
+                        "required": ["question", "options"]
+                    }
+                },
+                "thread_id": {
+                    "type": "string",
+                    "description": "Optional Star Code thread ID (passed automatically when provided in prompt context)."
+                }
+            },
+            "required": ["questions"]
+        }),
+    )
+}
+
+/// Parse and validate `questions` from an `ask_question` tool call.
+pub fn parse_question_items(args: &Value) -> Result<Vec<QuestionItem>, String> {
+    let Some(arr) = args.get("questions").and_then(Value::as_array) else {
+        return Err("missing 'questions' array".into());
+    };
+    let mut out = Vec::new();
+    for item in arr.iter().take(4) {
+        let q = item
+            .get("question")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "each question must have a non-empty 'question' string".to_string())?;
+        let mut options: Vec<String> = item
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|opts| {
+                opts.iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .take(6)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if options.is_empty() {
+            options = vec!["Yes".into(), "No".into()];
+        }
+        let is_multi_select = item
+            .get("is_multi_select")
+            .or_else(|| item.get("isMultiSelect"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        out.push(QuestionItem {
+            question: q.to_string(),
+            options,
+            is_multi_select,
+        });
+    }
+    if out.is_empty() {
+        return Err("questions array must contain at least one question".into());
+    }
+    Ok(out)
+}
+
+/// Format structured user answers into a concise, unambiguous tool result string for the model.
+pub fn format_question_answers(ans: &AnswerQuestionRequest) -> String {
+    if ans.dismissed || ans.answers.is_empty() {
+        return "The user dismissed the question without selecting an answer. Make reasonable assumptions or ask again briefly if strictly required.".into();
+    }
+    let mut lines = Vec::new();
+    for (idx, item) in ans.answers.iter().enumerate() {
+        let mut chosen = item.selected.clone();
+        if let Some(custom) = item
+            .custom_text
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            chosen.push(format!("Other: {custom}"));
+        }
+        let reply = if chosen.is_empty() {
+            "(skipped)".to_string()
+        } else {
+            chosen.join(", ")
+        };
+        lines.push(format!("A{}: {} -> {}", idx + 1, item.question, reply));
+    }
+    lines.join("\n")
 }
 
 /// Tool schemas for Star Code's built-in SSH tools (shared between native HTTP providers and
@@ -347,17 +458,28 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                 "required": ["host", "path", "old_string", "new_string"]
             }),
         ),
+        ask_question_tool_spec(),
     ]
 }
 
 /// Filter `tool_specs()` according to the current turn's subagent depth, read-only/Plan mode,
 /// and connected MCP tools (with automatic deferral when >24 MCP tools are registered).
 pub(crate) fn tool_specs_for(ctx: &TurnCtx) -> Vec<ToolSpec> {
+    if ctx.req.pure_chat {
+        return if ctx.req.subagent_depth == 0 {
+            vec![ask_question_tool_spec()]
+        } else {
+            Vec::new()
+        };
+    }
     let read_only = ctx.is_read_only();
     let mut specs: Vec<ToolSpec> = tool_specs()
         .into_iter()
         .filter(|spec| {
             if spec.name == SPAWN_SUBAGENT && ctx.req.subagent_depth >= MAX_SUBAGENT_DEPTH {
+                return false;
+            }
+            if spec.name == ASK_QUESTION && ctx.req.subagent_depth > 0 {
                 return false;
             }
             if read_only {
@@ -425,6 +547,7 @@ fn is_read_only_tool(name: &str) -> bool {
             | "google_search"
             | LOAD_SKILL
             | UPDATE_TODO_LIST
+            | ASK_QUESTION
             | MCP_SEARCH_TOOLS
             | SSH_LIST_HOSTS
             | SSH_READ_FILE
@@ -517,6 +640,16 @@ pub fn summarize(name: &str, args: &Value) -> String {
         UPDATE_TODO_LIST => {
             let n = args.get("todos").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0);
             format!("Update checklist ({n} items)")
+        }
+        ASK_QUESTION => {
+            let first = args
+                .get("questions")
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(|q| q.get("question"))
+                .and_then(Value::as_str)
+                .unwrap_or("Clarifying question");
+            truncate(first, 140)
         }
         MCP_SEARCH_TOOLS => format!("Search MCP tools '{}'", truncate(&s("query"), 80)),
         MCP_CALL_TOOL => format!("MCP {}", s("name")),
@@ -879,6 +1012,7 @@ fn run_subagent_tool<'a>(
         mcp_pool: ctx.req.mcp_pool.clone(),
         data_dir: ctx.req.data_dir.clone(),
         skills: ctx.req.skills.clone(),
+        pure_chat: false,
     };
 
     let (child_tx, mut child_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1127,6 +1261,25 @@ async fn run_tool(ctx: &TurnCtx, name: &str, args: &Value) -> ToolOutcome {
     let cwd = ctx.cwd();
     let str_arg = |k: &str| args.get(k).and_then(Value::as_str).map(str::to_string);
     match name {
+        ASK_QUESTION => {
+            let questions = match parse_question_items(args) {
+                Ok(q) => q,
+                Err(msg) => return ToolOutcome::err(msg),
+            };
+            let prompt = QuestionPrompt {
+                id: uuid::Uuid::new_v4().to_string(),
+                thread_id: ctx.req.thread_id.clone(),
+                run_id: ctx.req.run_id.clone(),
+                questions,
+                created_at: now_iso(),
+            };
+            match ctx.gate.ask_question(prompt).await {
+                Some(ans) => ToolOutcome::ok(format_question_answers(&ans)),
+                None => ToolOutcome::err(
+                    "Interactive question prompt was cancelled or unavailable; proceed with reasonable assumptions or ask in plain text.",
+                ),
+            }
+        }
         READ_FILE => {
             let Some(path) = str_arg("path") else { return ToolOutcome::err("missing 'path'") };
             let start = args.get("start_line").and_then(Value::as_u64);
@@ -2217,6 +2370,7 @@ mod tests {
                 mcp_pool: None,
                 data_dir: None,
                 skills: vec![],
+                pure_chat: false,
             },
             tx,
             Arc::new(AutoDecline),

@@ -96,8 +96,9 @@ export const api = {
   rollback: (id, checkpointId) => request('POST', `/api/threads/${enc(id)}/checkpoints/${enc(checkpointId)}/rollback`),
   diff: (id) => request('GET', `/api/threads/${enc(id)}/diff`),
 
-  // Approvals
+  // Approvals & Questions
   decide: (approvalId, approved) => request('POST', `/api/approvals/${enc(approvalId)}`, { approved }),
+  answerQuestion: (questionId, body) => request('POST', `/api/questions/${enc(questionId)}`, body),
 
   // Providers & Authentication
   providers: () => request('GET', '/api/providers'),

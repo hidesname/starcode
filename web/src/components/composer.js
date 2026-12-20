@@ -4,11 +4,12 @@
 
 import {
   state, on, emit, setUI, composerSelection, composerPermission, modelLabel, modelOf, providerById, effortLevels,
-  isRunning, activeSummary, contextProject, PERMISSION_MODES, PERMISSION_LABEL,
+  isRunning, activeSummary, contextProject, PERMISSION_MODES, PERMISSION_LABEL, isChatMode, isChatThread,
 } from '../core/store.js'
-import { send, stop, setSelection, setPermission, openSettings, navigate, cancelQueuedMessage } from '../core/actions.js'
+import { send, stop, setSelection, setPermission, openSettings, navigate, cancelQueuedMessage, answerQuestion } from '../core/actions.js'
 import { api, socket } from '../core/api.js'
 import { icon, esc, el, clamp, frame, openPopover, closePopover, hasPopover, repositionPopover, toast } from '../core/util.js'
+import { hasModal } from './modals/modal.js'
 import {
   t, tp, has, fmtPercent, fmtNumber, fmtCurrency, fmtCompact, fmtBytes, fmtTps, getResolvedLocale, bidi,
 } from '../core/i18n.js'
@@ -107,6 +108,7 @@ export function mountComposer({ heroSlot, dockSlot }) {
     <div class="composer-wrap">
       <div class="composer-todos hidden" data-todos></div>
       <div class="composer-queue hidden" data-queue></div>
+      <div class="composer-question hidden" data-question-dock role="region" aria-label="${esc(t('composer.question.label'))}"></div>
       <div class="mention-pop hidden" data-mention-pop role="listbox" aria-label="${esc(t('composer.mention.ariaLabel'))}"></div>
       <form class="composer" autocomplete="off">
         <input type="file" accept="image/*" multiple class="hidden" data-image-input />
@@ -151,19 +153,25 @@ export function mountComposer({ heroSlot, dockSlot }) {
   const mcEffort = root.querySelector('.mc-effort')
   const stopBtn = root.querySelector('.stop-orb')
   const sendBtn = root.querySelector('.send-orb')
+  const metaRow = root.querySelector('.composer-meta')
   const hostBtn = root.querySelector('[data-host]')
   const hostName = root.querySelector('[data-hostname]')
   const permBtn = root.querySelector('[data-perm]')
   const planBtn = root.querySelector('[data-plan-toggle]')
   const todosBar = root.querySelector('[data-todos]')
   const queueBar = root.querySelector('[data-queue]')
+  const questionDock = root.querySelector('[data-question-dock]')
   const mentionPop = root.querySelector('[data-mention-pop]')
   const imageInput = root.querySelector('[data-image-input]')
+
+  function inChatMode() {
+    return isChatMode() || (state.route.type === 'thread' && isChatThread(activeSummary()))
+  }
 
   function applyLocaleChrome() {
     mentionPop.setAttribute('aria-label', t('composer.mention.ariaLabel'))
     if (inputLabel) inputLabel.textContent = t('composer.input.label')
-    ta.placeholder = t('composer.input.placeholder')
+    ta.placeholder = inChatMode() ? t('composer.input.chatPlaceholder') : t('composer.input.placeholder')
     plus.title = t('composer.quickActions.label')
     plus.setAttribute('aria-label', t('composer.quickActions.label'))
     planBtn.title = t('composer.plan.title')
@@ -198,7 +206,7 @@ export function mountComposer({ heroSlot, dockSlot }) {
 
   // ── Live Todo checklist & Queued follow-ups ──
   function renderTodos() {
-    const todos = state.route.type === 'thread' && state.detail ? (state.detail.todos || []) : []
+    const todos = !inChatMode() && state.route.type === 'thread' && state.detail ? (state.detail.todos || []) : []
     if (!todos.length) {
       todosBar.classList.add('hidden')
       todosBar.innerHTML = ''
@@ -250,6 +258,314 @@ export function mountComposer({ heroSlot, dockSlot }) {
   queueBar.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-cancel-q]')
     if (btn && state.activeThreadId) cancelQueuedMessage(state.activeThreadId, btn.dataset.cancelQ)
+  })
+
+  // ── Interactive Question Card docked directly above the composer ──
+  let qDraft = null // { promptId, step, submitting, items: [{ selected: Set<string>, otherOn: boolean, customText: string }] }
+
+  function parseQuestionOption(raw) {
+    const str = String(raw || '').trim()
+    const lead = str.match(/^\(recommended\)\s*/i)
+    if (lead) return { label: str.slice(lead[0].length).trim() || str, recommended: true }
+    const trail = str.match(/\s*\(recommended\)$/i)
+    if (trail) return { label: str.slice(0, str.length - trail[0].length).trim() || str, recommended: true }
+    return { label: str, recommended: false }
+  }
+
+  function activeQuestionPrompt() {
+    if (state.route.type !== 'thread' || !state.activeThreadId) return null
+    const list = state.pendingQuestions[state.activeThreadId]
+    return Array.isArray(list) && list.length ? list[0] : null
+  }
+
+  function ensureQuestionDraft(prompt) {
+    if (!prompt) { qDraft = null; return null }
+    if (!qDraft || qDraft.promptId !== prompt.id) {
+      qDraft = {
+        promptId: prompt.id,
+        step: 0,
+        submitting: false,
+        items: (prompt.questions || []).map(() => ({
+          selected: new Set(),
+          otherOn: false,
+          customText: '',
+        })),
+      }
+    }
+    return qDraft
+  }
+
+  function itemHasAnswer(entry) {
+    return !!entry && (entry.selected.size > 0 || (entry.otherOn && entry.customText.trim().length > 0))
+  }
+
+  async function submitQuestionDraft(prompt, dismissed = false) {
+    if (!prompt || !qDraft || qDraft.submitting) return
+    qDraft.submitting = true
+    renderQuestionDock()
+    const answers = dismissed
+      ? []
+      : (prompt.questions || []).map((q, idx) => {
+          const entry = qDraft.items[idx]
+          return {
+            question: q.question,
+            selected: entry ? [...entry.selected] : [],
+            customText: entry && entry.otherOn && entry.customText.trim() ? entry.customText.trim() : null,
+          }
+        })
+    const ok = await answerQuestion(prompt.id, {
+      threadId: prompt.threadId || state.activeThreadId,
+      answers,
+      dismissed,
+    })
+    if (!ok && qDraft && qDraft.promptId === prompt.id) {
+      qDraft.submitting = false
+      renderQuestionDock()
+    }
+  }
+
+  function renderQuestionDock({ focusOther = false } = {}) {
+    const prompt = activeQuestionPrompt()
+    if (!prompt || !Array.isArray(prompt.questions) || !prompt.questions.length) {
+      qDraft = null
+      questionDock.classList.add('hidden')
+      questionDock.innerHTML = ''
+      return
+    }
+    const draft = ensureQuestionDraft(prompt)
+    const total = prompt.questions.length
+    draft.step = clamp(draft.step, 0, total - 1)
+    const q = prompt.questions[draft.step]
+    const entry = draft.items[draft.step]
+    const opts = (q.options || []).map(parseQuestionOption)
+    const multi = !!q.isMultiSelect
+    const isLast = draft.step === total - 1
+    const otherNum = opts.length + 1
+    const canAdvance = itemHasAnswer(entry)
+    const canSubmit = draft.items.some(itemHasAnswer)
+    const needFooter = total > 1 || multi || entry.otherOn
+
+    const stepBadge = total > 1
+      ? t('composer.question.stepOf', { current: fmtNumber(draft.step + 1), total: fmtNumber(total) })
+      : t('composer.question.label')
+
+    const stepperHtml = total > 1
+      ? `<div class="q-steps" role="tablist">${prompt.questions.map((_, i) => {
+          const active = i === draft.step
+          const answered = itemHasAnswer(draft.items[i])
+          return `<button type="button" class="q-step-dot${active ? ' active' : ''}${answered ? ' answered' : ''}" data-q-step="${i}" role="tab" aria-selected="${active}" ${draft.submitting ? 'disabled' : ''}>${fmtNumber(i + 1)}</button>`
+        }).join('')}</div>`
+      : ''
+
+    const optsHtml = opts.map((opt, idx) => {
+      const checked = entry.selected.has(opt.label)
+      return `
+        <button type="button" class="q-opt${checked ? ' is-selected' : ''}" data-q-opt="${idx}" role="${multi ? 'menuitemcheckbox' : 'menuitemradio'}" aria-checked="${checked}" ${draft.submitting ? 'disabled' : ''}>
+          <span class="q-num${multi ? ' is-multi' : ''}">${checked ? icon('check', 'ti-xs') : esc(fmtNumber(idx + 1))}</span>
+          <span class="q-opt-label" dir="auto">${esc(opt.label)}</span>
+          ${opt.recommended ? `<span class="q-rec-badge">${esc(t('composer.question.recommended'))}</span>` : ''}
+        </button>`
+    }).join('')
+
+    const otherHtml = `
+      <div class="q-other-wrap${entry.otherOn ? ' is-open' : ''}">
+        <button type="button" class="q-opt q-opt-other${entry.otherOn ? ' is-selected' : ''}" data-q-other role="${multi ? 'menuitemcheckbox' : 'menuitemradio'}" aria-checked="${entry.otherOn}" ${draft.submitting ? 'disabled' : ''}>
+          <span class="q-num${multi ? ' is-multi' : ''}">${entry.otherOn ? icon('check', 'ti-xs') : esc(fmtNumber(otherNum))}</span>
+          <span class="q-opt-label">${esc(t('composer.question.other'))}</span>
+        </button>
+        ${entry.otherOn ? `
+          <div class="q-other-input-row">
+            <input type="text" class="q-other-input" data-q-other-input dir="auto" value="${esc(entry.customText)}" placeholder="${esc(t('composer.question.otherPlaceholder'))}" autocomplete="off" ${draft.submitting ? 'disabled' : ''} />
+          </div>` : ''}
+      </div>`
+
+    const footerHtml = needFooter
+      ? `<div class="q-foot">
+          ${draft.step > 0 ? `<button type="button" class="btn sm btn-ghost" data-q-prev ${draft.submitting ? 'disabled' : ''}>${esc(t('composer.question.back'))}</button>` : `<span class="q-kbd-hint">${esc(t('composer.question.kbdHint', { max: fmtNumber(otherNum) }))}</span>`}
+          <span class="grow"></span>
+          <button type="button" class="btn sm btn-ghost" data-q-dismiss ${draft.submitting ? 'disabled' : ''}>${esc(t('composer.question.dismiss'))}</button>
+          ${isLast
+            ? `<button type="button" class="btn sm q-submit-btn" data-q-submit ${(!canSubmit || draft.submitting) ? 'disabled' : ''}>${esc(draft.submitting ? t('composer.question.submitting') : t('composer.question.submit'))}</button>`
+            : `<button type="button" class="btn sm q-submit-btn" data-q-next ${(!canAdvance || draft.submitting) ? 'disabled' : ''}>${esc(t('composer.question.next'))}</button>`}
+        </div>`
+      : `<div class="q-foot q-foot-compact">
+          <span class="q-kbd-hint">${esc(t('composer.question.kbdHint', { max: fmtNumber(otherNum) }))}</span>
+          <span class="grow"></span>
+          <button type="button" class="btn sm btn-ghost" data-q-dismiss ${draft.submitting ? 'disabled' : ''}>${esc(t('composer.question.dismiss'))}</button>
+        </div>`
+
+    questionDock.classList.remove('hidden')
+    questionDock.innerHTML = `
+      <div class="q-card">
+        <div class="q-head">
+          <span class="q-head-ic">${icon('message-2', 'ti-xs')}</span>
+          <span class="q-head-title">${esc(stepBadge)}</span>
+          ${multi ? `<span class="q-multi-hint">${esc(t('composer.question.multiHint'))}</span>` : ''}
+          <span class="grow"></span>
+          ${stepperHtml}
+          <button type="button" class="icon-btn xs q-close-btn" data-q-dismiss title="${esc(t('composer.question.dismissTitle'))}" aria-label="${esc(t('composer.question.dismissTitle'))}" ${draft.submitting ? 'disabled' : ''}>${icon('x')}</button>
+        </div>
+        <div class="q-prompt" dir="auto">${esc(q.question)}</div>
+        <div class="q-opts" role="menu">
+          ${optsHtml}
+          ${otherHtml}
+        </div>
+        ${footerHtml}
+      </div>`
+
+    if (focusOther) {
+      requestAnimationFrame(() => {
+        const inp = questionDock.querySelector('[data-q-other-input]')
+        if (inp) {
+          inp.focus({ preventScroll: true })
+          inp.setSelectionRange(inp.value.length, inp.value.length)
+        }
+      })
+    }
+  }
+
+  function handleQuestionOptionPick(optIdx) {
+    const prompt = activeQuestionPrompt()
+    const draft = ensureQuestionDraft(prompt)
+    if (!prompt || !draft || draft.submitting) return
+    const q = prompt.questions[draft.step]
+    const entry = draft.items[draft.step]
+    const opts = (q.options || []).map(parseQuestionOption)
+    const opt = opts[optIdx]
+    if (!opt) return
+
+    if (q.isMultiSelect) {
+      if (entry.selected.has(opt.label)) entry.selected.delete(opt.label)
+      else entry.selected.add(opt.label)
+      renderQuestionDock()
+      return
+    }
+
+    entry.selected = new Set([opt.label])
+    entry.otherOn = false
+    if (prompt.questions.length === 1) {
+      submitQuestionDraft(prompt, false)
+    } else if (draft.step < prompt.questions.length - 1) {
+      draft.step += 1
+      renderQuestionDock()
+    } else {
+      renderQuestionDock()
+    }
+  }
+
+  questionDock.addEventListener('click', (e) => {
+    const prompt = activeQuestionPrompt()
+    const draft = ensureQuestionDraft(prompt)
+    if (!prompt || !draft || draft.submitting) return
+    const q = prompt.questions[draft.step]
+    const entry = draft.items[draft.step]
+
+    const optBtn = e.target.closest('[data-q-opt]')
+    if (optBtn) {
+      handleQuestionOptionPick(Number(optBtn.dataset.qOpt))
+      return
+    }
+    if (e.target.closest('[data-q-other]')) {
+      if (q.isMultiSelect) {
+        entry.otherOn = !entry.otherOn
+      } else {
+        entry.selected.clear()
+        entry.otherOn = true
+      }
+      renderQuestionDock({ focusOther: entry.otherOn })
+      return
+    }
+    const stepBtn = e.target.closest('[data-q-step]')
+    if (stepBtn) {
+      draft.step = Number(stepBtn.dataset.qStep)
+      renderQuestionDock()
+      return
+    }
+    if (e.target.closest('[data-q-prev]')) {
+      draft.step = Math.max(0, draft.step - 1)
+      renderQuestionDock()
+      return
+    }
+    if (e.target.closest('[data-q-next]')) {
+      draft.step = Math.min(prompt.questions.length - 1, draft.step + 1)
+      renderQuestionDock()
+      return
+    }
+    if (e.target.closest('[data-q-submit]')) {
+      submitQuestionDraft(prompt, false)
+      return
+    }
+    if (e.target.closest('[data-q-dismiss]')) {
+      submitQuestionDraft(prompt, true)
+    }
+  })
+
+  questionDock.addEventListener('input', (e) => {
+    if (!e.target.matches('[data-q-other-input]')) return
+    const prompt = activeQuestionPrompt()
+    const draft = ensureQuestionDraft(prompt)
+    if (!prompt || !draft) return
+    const entry = draft.items[draft.step]
+    entry.customText = e.target.value
+    const isLast = draft.step === prompt.questions.length - 1
+    const actionBtn = questionDock.querySelector(isLast ? '[data-q-submit]' : '[data-q-next]')
+    if (actionBtn) {
+      actionBtn.disabled = draft.submitting || (isLast ? !draft.items.some(itemHasAnswer) : !itemHasAnswer(entry))
+    }
+  })
+
+  questionDock.addEventListener('keydown', (e) => {
+    if (!e.target.matches('[data-q-other-input]')) return
+    const prompt = activeQuestionPrompt()
+    const draft = ensureQuestionDraft(prompt)
+    if (!prompt || !draft || draft.submitting) return
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      const entry = draft.items[draft.step]
+      if (!itemHasAnswer(entry)) return
+      if (draft.step < prompt.questions.length - 1) {
+        draft.step += 1
+        renderQuestionDock()
+      } else {
+        submitQuestionDraft(prompt, false)
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      e.target.blur()
+    }
+  })
+
+  document.addEventListener('keydown', (e) => {
+    const prompt = activeQuestionPrompt()
+    if (!prompt || !qDraft || qDraft.submitting) return
+    if (hasModal() || hasPopover()) return
+    const activeEl = document.activeElement
+    const typing = activeEl && (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'INPUT' || activeEl.isContentEditable)
+    if (typing) return
+    if (e.ctrlKey || e.metaKey || e.altKey) return
+
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      submitQuestionDraft(prompt, true)
+      return
+    }
+    if (/^[1-9]$/.test(e.key)) {
+      const n = Number(e.key)
+      const q = prompt.questions[qDraft.step]
+      const opts = (q.options || []).map(parseQuestionOption)
+      if (n >= 1 && n <= opts.length) {
+        e.preventDefault()
+        handleQuestionOptionPick(n - 1)
+      } else if (n === opts.length + 1) {
+        e.preventDefault()
+        const entry = qDraft.items[qDraft.step]
+        if (!q.isMultiSelect) entry.selected.clear()
+        entry.otherOn = true
+        renderQuestionDock({ focusOther: true })
+      }
+    }
   })
 
   // ── Multimodal image attachments (paste / drop / file picker) ──
@@ -376,6 +692,7 @@ export function mountComposer({ heroSlot, dockSlot }) {
   })
 
   function updateMentionTrigger() {
+    if (inChatMode()) { closeMention(); return }
     const pos = ta.selectionStart ?? 0
     if (pos !== (ta.selectionEnd ?? 0)) { closeMention(); return }
     const before = ta.value.slice(0, pos)
@@ -873,10 +1190,13 @@ export function mountComposer({ heroSlot, dockSlot }) {
 
   function openQuickActions() {
     const box = document.createElement('div')
-    box.style.minWidth = '268px'
+    box.style.minWidth = '248px'
+    const chat = inChatMode()
     const inThread = state.route.type === 'thread'
     const wtOn = !inThread && state.draft.createWorktree
-    box.innerHTML = `
+    box.innerHTML = chat
+      ? `<button type="button" class="menu-item" data-q="image">${icon('palette')}<span class="grow">${esc(t('composer.quick.image'))}<span class="sub">${esc(t('composer.quick.imageSub'))}</span></span></button>`
+      : `
       <button type="button" class="menu-item" data-q="image">${icon('palette')}<span class="grow">${esc(t('composer.quick.image'))}<span class="sub">${esc(t('composer.quick.imageSub'))}</span></span></button>
       <button type="button" class="menu-item" data-q="attach">${icon('paperclip')}<span class="grow">${esc(t('composer.quick.attachPath'))}<span class="sub">${esc(t('composer.quick.attachPathSub'))}</span></span></button>
       <button type="button" class="menu-item" data-q="worktree">${icon('git-branch')}<span class="grow">${esc(inThread ? t('composer.quick.worktreeThread') : t('composer.quick.createWorktree'))}<span class="sub">${esc(inThread ? t('composer.quick.worktreeThreadSub') : t('composer.quick.createWorktreeSub'))}</span></span>${wtOn ? icon('check', 'check') : ''}</button>
@@ -976,7 +1296,7 @@ export function mountComposer({ heroSlot, dockSlot }) {
   function renderChips() {
     const inThread = state.route.type === 'thread'
     const parts = []
-    if (!inThread && state.draft.createWorktree) {
+    if (!inChatMode() && !inThread && state.draft.createWorktree) {
       parts.push(`<span class="chip">${icon('git-branch')}${esc(t('composer.chip.worktree'))}<button type="button" aria-label="${esc(t('composer.chip.removeWorktree'))}" data-x-wt>${icon('x', 'ti-xs')}</button></span>`)
     }
     const rmImgLbl = t('composer.chip.removeImage')
@@ -1391,6 +1711,11 @@ export function mountComposer({ heroSlot, dockSlot }) {
   }
 
   function renderControls() {
+    const chat = inChatMode()
+    ta.placeholder = chat ? t('composer.input.chatPlaceholder') : t('composer.input.placeholder')
+    permBtn.classList.toggle('hidden', chat)
+    planBtn.classList.toggle('hidden', chat)
+    if (metaRow) metaRow.classList.toggle('hidden', chat)
     const showCtx = state.settings?.showContextRing !== false
     ctxBtn.classList.toggle('hidden', !showCtx)
     if (!showCtx) hideContextPop(true)
@@ -1425,6 +1750,7 @@ export function mountComposer({ heroSlot, dockSlot }) {
     renderPlanToggle()
     renderTodos()
     renderQueue()
+    renderQuestionDock()
     renderContext()
     renderSendState()
   }
@@ -1457,6 +1783,7 @@ export function mountComposer({ heroSlot, dockSlot }) {
   }
 
   on('route', onRoute)
+  on('appMode', () => { closeMention(); renderChips(); renderControls() })
   on('active', renderControls)
   on('active:summary', renderControls)
   on('providers', renderControls)
@@ -1470,6 +1797,7 @@ export function mountComposer({ heroSlot, dockSlot }) {
   on('draft', renderControls)
   on('todos', renderTodos)
   on('queue', renderQueue)
+  on('questions', () => renderQuestionDock())
   on('message:add', () => frame('ctx-ring', renderContext))
   on('message:update', () => frame('ctx-ring', renderContext))
   on('run:finished', () => frame('ctx-ring', renderContext))

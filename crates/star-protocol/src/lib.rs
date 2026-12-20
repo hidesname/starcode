@@ -402,11 +402,23 @@ pub enum ThreadStatus {
     Error,
 }
 
+/// Workspace mode of a thread: `"code"` (full coding agent with projects/tools)
+/// or `"chat"` (pure conversational AI chat without coding tools/workspace context).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThreadKind {
+    #[default]
+    Code,
+    Chat,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSummary {
     pub id: ThreadId,
     pub project_id: Option<ProjectId>,
+    #[serde(default)]
+    pub kind: ThreadKind,
     pub title: String,
     pub branch: Option<String>,
     pub worktree_path: Option<String>,
@@ -677,6 +689,45 @@ pub struct Checkpoint {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct QuestionItem {
+    pub question: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub is_multi_select: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionPrompt {
+    pub id: String,
+    pub thread_id: ThreadId,
+    pub run_id: RunId,
+    pub questions: Vec<QuestionItem>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionAnswerItem {
+    pub question: String,
+    #[serde(default)]
+    pub selected: Vec<String>,
+    #[serde(default)]
+    pub custom_text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerQuestionRequest {
+    #[serde(default)]
+    pub answers: Vec<QuestionAnswerItem>,
+    #[serde(default)]
+    pub dismissed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ThreadDetail {
     pub summary: ThreadSummary,
     pub messages: Vec<ChatMessage>,
@@ -686,6 +737,8 @@ pub struct ThreadDetail {
     pub todos: Vec<TodoItem>,
     #[serde(default)]
     pub queued_messages: Vec<QueuedMessageView>,
+    #[serde(default)]
+    pub pending_questions: Vec<QuestionPrompt>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1129,6 +1182,13 @@ pub enum ServerEvent {
     ApprovalUpdated {
         approval: ApprovalRequest,
     },
+    QuestionPrompt {
+        prompt: QuestionPrompt,
+    },
+    QuestionResolved {
+        thread_id: ThreadId,
+        question_id: String,
+    },
     CheckpointAdded {
         checkpoint: Checkpoint,
     },
@@ -1220,6 +1280,8 @@ pub struct AddProjectScriptRequest {
 #[serde(rename_all = "camelCase")]
 pub struct CreateThreadRequest {
     pub project_id: Option<ProjectId>,
+    #[serde(default)]
+    pub kind: ThreadKind,
     pub title: Option<String>,
     pub model_selection: Option<ModelSelection>,
     pub permission_mode: Option<PermissionMode>,

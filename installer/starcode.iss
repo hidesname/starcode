@@ -3,7 +3,7 @@
 ; while preserving the user's install folder (%LOCALAPPDATA%\Programs\Star Code) and data.
 
 #ifndef AppVersion
-  #define AppVersion "0.2.4"
+  #define AppVersion "0.2.5"
 #endif
 
 #ifndef StageDir

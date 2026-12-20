@@ -1845,7 +1845,7 @@ export function mountSettings() {
     const telemOn = s ? s.telemetryEnabled !== false : true
     const epVal = telemetryEndpointDraft !== null ? telemetryEndpointDraft : (s?.telemetryEndpoint || '')
     const u = updateInfo || state.availableUpdate
-    const curVer = u?.currentVersion || state.appVersion || '0.2.4'
+    const curVer = u?.currentVersion || state.appVersion || '0.2.5'
     const curCommit = u?.currentCommit ? ` (${u.currentCommit.slice(0, 7)})` : ''
     const statusBadge = updateBusy
       ? `<span class="badge info">${esc(t('settings.maintenance.update.checking'))}</span>`
@@ -2040,7 +2040,7 @@ export function mountSettings() {
       : state.connection === 'connecting'
         ? t('settings.connection.connecting')
         : t('settings.connection.offline')
-    const aboutVer = state.appVersion || state.availableUpdate?.currentVersion || '0.2.4'
+    const aboutVer = state.appVersion || state.availableUpdate?.currentVersion || '0.2.5'
     return `<div class="about-hero" data-setting-key="aboutInfo">
         <img src="/assets/starsides.svg" alt="" />
         <span class="name">${esc(t('app.title'))}</span>

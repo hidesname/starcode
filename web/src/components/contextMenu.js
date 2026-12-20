@@ -2,7 +2,7 @@
 // replacing the browser/WebView2 native menu with frame-aware actions.
 
 import {
-  state, on, setUI, emit, threadById, projectById, activeSummary, contextProject, contextCwd,
+  state, on, setUI, emit, threadById, projectById, activeSummary, contextProject, contextCwd, isChatMode,
 } from '../core/store.js'
 import {
   newThread, openThread, settleThread, reopenThread, deleteThread, deleteProject,
@@ -123,7 +123,9 @@ function buildItems(target) {
 
     if (editable.id === 'composer-input') {
       sep()
-      add(t('ctx.composer.referenceFile'), 'paperclip', () => emit('composer:insert', '@'))
+      if (!isChatMode()) {
+        add(t('ctx.composer.referenceFile'), 'paperclip', () => emit('composer:insert', '@'))
+      }
       if (editable.value.trim()) {
         add(t('ctx.composer.clearDraft'), 'trash', () => {
           editable.value = ''

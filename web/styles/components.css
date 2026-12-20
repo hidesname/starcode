@@ -1952,6 +1952,58 @@ html.is-maximized .win-resize-layer { display: none; }
 .effort-item-sub { font-size: 11px; color: var(--text-muted); line-height: 1.25; }
 
 .popover.popover-perm { min-width: 244px; }
+.popover.popover-mode {
+  padding: 4px;
+  min-width: 120px;
+  border-radius: 12px;
+  background: #151515;
+  box-shadow: var(--lip-soft), 0 14px 36px rgb(0 0 0 / 56%);
+}
+.mode-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mode-menu-item {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: start;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-strong);
+  transition: background var(--t-hover) var(--ease), color var(--t-hover) var(--ease);
+}
+.mode-menu-item:hover,
+.mode-menu-item:focus-visible {
+  background: var(--surface-hover);
+  color: #fff;
+  outline: none;
+}
+.mode-menu-item[aria-checked="true"] {
+  background: #1e1e1e;
+  color: #fff;
+}
+.mode-menu-item[aria-checked="true"]:hover,
+.mode-menu-item[aria-checked="true"]:focus-visible {
+  background: #252525;
+}
+.mode-menu-name {
+  line-height: 1.2;
+}
+.mode-menu-check {
+  width: 13px;
+  height: 13px;
+  color: var(--text-secondary);
+  flex: none;
+}
+.mode-menu-item[data-pick-mode="chat"] .mode-menu-check {
+  color: #529bff;
+}
 .perm-item-ic {
   width: 15px;
   height: 15px;
@@ -4792,6 +4844,202 @@ html.has-bg .sb-search:focus-within { background: rgb(24 24 24 / 86%); }
   flex: none;
 }
 .queue-text { flex: 1; min-width: 0; color: var(--text-body); }
+
+/* Interactive AI Question Card docked directly above the composer */
+.composer-question {
+  width: 100%;
+  animation: fade-up var(--t-enter) var(--ease) both;
+}
+.q-card {
+  border-radius: 20px;
+  background: #141414;
+  box-shadow: var(--lip-soft), 0 12px 32px rgb(0 0 0 / 48%);
+  padding: 13px 14px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.q-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 20px;
+}
+.q-head-ic {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background: rgb(82 155 255 / 14%);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.q-head-title {
+  font-size: 11.8px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  letter-spacing: .01em;
+}
+.q-multi-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 5%);
+}
+.q-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-end: 4px;
+}
+.q-step-dot {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--surface-control);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--t-hover) var(--ease), color var(--t-hover) var(--ease);
+}
+.q-step-dot:hover { background: var(--surface-hover); color: var(--text-strong); }
+.q-step-dot.answered { background: rgb(82 155 255 / 18%); color: var(--tint-info-fg); }
+.q-step-dot.active { background: var(--accent); color: #050a14; font-weight: 600; }
+.q-close-btn { color: var(--text-muted); }
+.q-close-btn:hover { color: var(--text-strong); }
+.q-prompt {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-strong);
+  line-height: 1.42;
+  padding-inline: 2px;
+}
+.q-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 248px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.q-opts > * { flex-shrink: 0; }
+.q-opt {
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  background: #1a1a1a;
+  color: var(--text-body);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: start;
+  font-size: 13.2px;
+  line-height: 1.35;
+  transition: background var(--t-hover) var(--ease), color var(--t-hover) var(--ease), box-shadow var(--t-hover) var(--ease), transform var(--t-press) var(--ease);
+}
+.q-opt:hover:not(:disabled) {
+  background: #222222;
+  color: #fff;
+}
+.q-opt:active:not(:disabled) { transform: scale(.992); }
+.q-opt.is-selected {
+  background: rgb(82 155 255 / 13%);
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgb(82 155 255 / 38%);
+}
+.q-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 7%);
+  color: var(--text-secondary);
+  font-size: 11.2px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  transition: background var(--t-hover) var(--ease), color var(--t-hover) var(--ease);
+}
+.q-opt.is-selected .q-num {
+  background: var(--accent);
+  color: #060b16;
+}
+.q-opt-label {
+  flex: 1;
+  min-width: 0;
+}
+.q-rec-badge {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--tint-info-bg);
+  color: var(--tint-info-fg);
+  font-size: 10.8px;
+  font-weight: 500;
+}
+.q-other-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.q-other-input-row {
+  padding-inline: 2px;
+}
+.q-other-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 11px;
+  background: #0e0e0e;
+  box-shadow: inset 0 0 0 1px rgb(82 155 255 / 36%);
+  color: var(--text-strong);
+  font-size: 13px;
+  outline: none;
+  transition: box-shadow var(--t-hover) var(--ease), background var(--t-hover) var(--ease);
+}
+.q-other-input:focus {
+  background: #111111;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.q-other-input::placeholder { color: var(--text-muted); }
+.q-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+.q-foot-compact {
+  padding-top: 0;
+}
+.q-kbd-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding-inline-start: 2px;
+}
+.q-submit-btn {
+  background: var(--brand-blue);
+  color: #fff;
+  font-weight: 500;
+  padding: 0 13px;
+}
+.q-submit-btn:hover:not(:disabled) {
+  background: var(--brand-blue-hover);
+  color: #fff;
+}
+.q-submit-btn:disabled {
+  opacity: .4;
+  cursor: default;
+}
 
 .mention-pop {
   position: absolute;

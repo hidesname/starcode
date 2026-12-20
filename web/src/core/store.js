@@ -46,6 +46,7 @@ export const state = {
   settings: null, // AppSettings
   availableUpdate: null, // UpdateCheckResult | null
   appVersion: null, // string | null
+  appMode: loadAppMode(), // 'code' | 'chat'
 
   // Routing & history stack
   route: { type: 'new', projectId: null }, // {type:'thread', id} | {type:'new', projectId} | {type:'hub', hub}
@@ -57,6 +58,7 @@ export const state = {
   detailLoading: false,
   runErrors: {}, // threadId -> error string (last run)
   authFlows: {}, // providerId -> AuthFlowSessionView
+  pendingQuestions: {}, // threadId -> QuestionPrompt[]
 
   // Composer draft (new-thread context)
   draft: {
@@ -90,12 +92,37 @@ export const state = {
   },
 }
 
+function loadAppMode() {
+  try {
+    return localStorage.getItem('sc.appMode') === 'chat' ? 'chat' : 'code'
+  } catch {
+    return 'code'
+  }
+}
+
 function loadJSON(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback } catch { return fallback }
 }
 
 export function saveJSON(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* ignore */ }
+}
+
+export const isChatMode = () => state.appMode === 'chat'
+export const isChatThread = (th) => !!th && th.kind === 'chat'
+
+export function setAppModeState(mode) {
+  const next = mode === 'chat' ? 'chat' : 'code'
+  const changed = state.appMode !== next
+  state.appMode = next
+  try { localStorage.setItem('sc.appMode', next) } catch { /* ignore */ }
+  if (typeof document !== 'undefined') document.documentElement.dataset.appMode = next
+  if (changed) emit('appMode', next)
+  return changed
+}
+
+if (typeof document !== 'undefined') {
+  document.documentElement.dataset.appMode = state.appMode
 }
 
 export function on(topic, fn) {
@@ -293,7 +320,14 @@ export function applySnapshot(snap) {
 export function setDetail(detail) {
   state.detail = detail
   state.detailLoading = false
-  if (detail) upsertThread(detail.summary, false)
+  if (detail) {
+    upsertThread(detail.summary, false)
+    if (Array.isArray(detail.pendingQuestions)) {
+      if (detail.pendingQuestions.length) state.pendingQuestions[detail.summary.id] = detail.pendingQuestions
+      else delete state.pendingQuestions[detail.summary.id]
+      emit('questions', detail.summary.id)
+    }
+  }
   emit('active')
 }
 
@@ -452,6 +486,37 @@ export function applyServerEvent(ev) {
         else list.push(a)
         emit('approval', a)
       }
+      break
+    }
+
+    case 'question_prompt': {
+      const p = ev.prompt
+      if (!p || !p.threadId) break
+      const list = state.pendingQuestions[p.threadId] || []
+      const i = list.findIndex((x) => x.id === p.id)
+      if (i >= 0) list[i] = p
+      else list.push(p)
+      state.pendingQuestions[p.threadId] = list
+      if (state.detail && state.detail.summary.id === p.threadId) {
+        state.detail.pendingQuestions = list.slice()
+      }
+      emit('questions', p.threadId)
+      break
+    }
+
+    case 'question_resolved': {
+      const tid = ev.thread_id
+      const qid = ev.question_id
+      const list = state.pendingQuestions[tid]
+      if (list) {
+        const next = list.filter((x) => x.id !== qid)
+        if (next.length) state.pendingQuestions[tid] = next
+        else delete state.pendingQuestions[tid]
+      }
+      if (state.detail && state.detail.summary.id === tid) {
+        state.detail.pendingQuestions = (state.pendingQuestions[tid] || []).slice()
+      }
+      emit('questions', tid)
       break
     }
 

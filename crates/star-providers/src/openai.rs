@@ -179,7 +179,7 @@ pub(crate) async fn run(ctx: &TurnCtx) -> Result<()> {
     let base = ctx.base_url().ok_or_else(|| anyhow!("provider '{}' has no base URL", ctx.req.provider.name))?;
     let url = format!("{base}/chat/completions");
     let mut messages = initial_messages(ctx);
-    let mut use_tools = true;
+    let mut use_tools = !tool_specs_for(ctx).is_empty();
     let mut unknown_tool_streak: u32 = 0;
     let mut stuck = StuckDetector::new(MAX_STEPS);
     let (mut in_tok, mut out_tok, mut cost) = (None::<u64>, None::<u64>, None::<f64>);

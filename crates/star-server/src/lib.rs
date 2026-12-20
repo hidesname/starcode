@@ -1051,7 +1051,8 @@ mod tests {
             .iter()
             .filter_map(|t| t["name"].as_str())
             .collect();
-        assert_eq!(names.len(), 6);
+        assert_eq!(names.len(), 7);
+        assert!(names.contains(&"ask_question"));
         assert!(names.contains(&"ssh_list_hosts"));
         assert!(names.contains(&"ssh_exec"));
         assert!(names.contains(&"ssh_install"));

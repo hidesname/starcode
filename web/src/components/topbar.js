@@ -2,7 +2,7 @@
 // breadcrumb, branch indicator, draggable desktop titlebar region, workspace
 // toggles (Terminal / Changes / Info), and custom desktop window controls.
 
-import { state, on, setUI, activeSummary, contextProject } from '../core/store.js'
+import { state, on, setUI, activeSummary, contextProject, isChatMode, isChatThread } from '../core/store.js'
 import { renameThread, toggleUI } from '../core/actions.js'
 import { icon, esc } from '../core/util.js'
 import { t, has } from '../core/i18n.js'
@@ -158,6 +158,11 @@ export function mountTopbar(root) {
 
   function render() {
     if (crumb.querySelector('[contenteditable="true"]')) return
+    const chat = isChatMode()
+    if (termBtn) termBtn.classList.toggle('hidden', chat)
+    if (diffBtn) diffBtn.classList.toggle('hidden', chat)
+    if (infoBtn) infoBtn.classList.toggle('hidden', chat)
+
     if (state.route.type === 'hub') {
       crumb.innerHTML = `
         <span class="crumb-hub-ic">${HUB_ICONS[state.route.hub] || ''}</span>
@@ -166,8 +171,17 @@ export function mountTopbar(root) {
         <span class="crumb-title" dir="auto">${esc(hubLabel(state.route.hub))}</span>`
       return
     }
-    const p = contextProject()
     const s = state.route.type === 'thread' ? activeSummary() : null
+    if (chat || isChatThread(s)) {
+      const title = s ? (s.title || t('common.untitledChat')) : t('common.newChat')
+      crumb.innerHTML = `
+        <span class="crumb-hub-ic">${icon('message-2', 'ti-sm')}</span>
+        <span class="crumb-proj">${esc(t('mode.chat'))}</span>
+        <span class="crumb-sep">/</span>
+        <span class="crumb-title" dir="auto" title="${s ? esc(t('topbar.crumb.renameHint')) : ''}">${esc(title)}</span>`
+      return
+    }
+    const p = contextProject()
     const title = s ? (s.title || t('common.untitledThread')) : t('common.newThread')
     const hasImg = p && isImageProjectIcon(p.icon)
     crumb.innerHTML = `
@@ -201,6 +215,7 @@ export function mountTopbar(root) {
   }
 
   on('route', render)
+  on('appMode', render)
   on('active', render)
   on('active:summary', render)
   on('threads', render)

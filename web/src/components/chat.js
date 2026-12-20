@@ -2,7 +2,7 @@
 // active thread: user bubbles, T3-style live working banner & collapsed
 // activity log, unboxed AI prose, code blocks with copy, inline approvals.
 
-import { state, on, activeSummary, contextProject, contextCwd, providerById, isWorkspaceTrusted } from '../core/store.js'
+import { state, on, activeSummary, contextProject, contextCwd, providerById, isWorkspaceTrusted, isChatMode, isChatThread } from '../core/store.js'
 import { decide, send, forkThread, setWorkspaceTrusted } from '../core/actions.js'
 import { api } from '../core/api.js'
 import { renderMarkdown } from '../core/markdown.js'
@@ -81,6 +81,9 @@ function toolMeta(step) {
   } else if (n === 'update_todo_list') {
     ic = 'circle-check'
     verb = t(running ? 'chat.tool.updateTodo.running' : 'chat.tool.updateTodo.done')
+  } else if (n === 'ask_question') {
+    ic = 'message-2'
+    verb = t(running ? 'chat.tool.askQuestion.running' : 'chat.tool.askQuestion.done')
   } else if (n === 'mcp_search_tools' || n === 'mcp_call_tool' || rawName.startsWith('mcp__')) {
     ic = 'cpu'
     verb = t(running ? 'chat.tool.mcp.running' : 'chat.tool.mcp.done')
@@ -151,7 +154,7 @@ export function mountChat({ main, scroller, column, heroSub }) {
   async function refreshTrustBanner() {
     const mySeq = ++trustSeq
     const cwd = contextCwd()
-    if (!cwd || state.route.type !== 'thread' || isWorkspaceTrusted(cwd)) {
+    if (!cwd || state.route.type !== 'thread' || isChatMode() || isChatThread(activeSummary()) || isWorkspaceTrusted(cwd)) {
       if (trustBanner) { trustBanner.remove(); trustBanner = null }
       return
     }
@@ -641,6 +644,15 @@ export function mountChat({ main, scroller, column, heroSub }) {
   }
 
   function renderHeroSub() {
+    const heroTitleEl = main.querySelector('.hero-title')
+    const chat = isChatMode()
+    if (heroTitleEl) {
+      heroTitleEl.textContent = chat ? t('app.hero.chatTitle') : t('app.hero.title')
+    }
+    if (chat) {
+      heroSub.innerHTML = `${icon('message-2', 'ti-sm')}<span>${esc(t('app.hero.chatSub'))}</span>`
+      return
+    }
     const p = contextProject()
     heroSub.innerHTML = p
       ? `${icon('folder', 'ti-sm')}<span dir="auto" title="${esc(p.path)}">${esc(p.name)}</span>`
@@ -835,6 +847,7 @@ export function mountChat({ main, scroller, column, heroSub }) {
   }
 
   on('route', () => { renderHeroSub(); if (state.route.type !== 'thread') renderAll() })
+  on('appMode', renderHeroSub)
   on('active', renderAll)
   on('projects', renderHeroSub)
   on('trust', refreshTrustBanner)

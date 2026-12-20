@@ -2,12 +2,12 @@
 // capsule, search, add project / new thread, project groups with threads,
 // Settled section and bottom utility icons.
 
-import { state, on, setUI, canBack, canForward, projectById, ALL_SIDEBAR_NAV_IDS } from '../core/store.js'
+import { state, on, setUI, canBack, canForward, projectById, ALL_SIDEBAR_NAV_IDS, isChatMode, isChatThread } from '../core/store.js'
 import {
   goBack, goForward, newThread, openThread, openHub, deleteThread, settleThread, reopenThread,
-  deleteProject, toggleCollapsed, openSettings, toggleUI,
+  deleteProject, toggleCollapsed, openSettings, toggleUI, setAppMode,
 } from '../core/actions.js'
-import { icon, esc, armed } from '../core/util.js'
+import { icon, esc, el, armed, openPopover, closePopover } from '../core/util.js'
 import { t, has, fmtRelTime, fmtNumber, collator, getResolvedLocale, bidi } from '../core/i18n.js'
 import { openAddProject, openEditProject } from './modals/addProject.js'
 import { openUsageModal, USAGE_ICON } from './modals/usageModal.js'
@@ -27,7 +27,13 @@ export function mountSidebar(root) {
   root.innerHTML = `
     <div class="sb-bg-layer" data-sb-bg aria-hidden="true"></div>
     <div class="sb-head">
-      <img class="sb-brand" src="/assets/starsides.svg" alt="Star Code" width="24" height="24" />
+      <div class="sb-head-left">
+        <img class="sb-brand" src="/assets/starsides.svg" alt="Star Code" width="22" height="22" />
+        <button type="button" class="sb-mode-btn" data-act="mode-menu" aria-haspopup="menu" aria-expanded="false" title="${esc(t('sidebar.mode.choose'))}">
+          <span class="sb-mode-label" data-mode-label></span>
+          ${icon('chevron-down', 'sb-mode-chev')}
+        </button>
+      </div>
       <div class="capsule sb-hist" role="group" aria-label="${esc(t('sidebar.history.aria'))}">
         <button type="button" data-act="back" title="${esc(t('sidebar.history.backTitle', { shortcut: backShortcut() }))}" aria-label="${esc(t('common.back'))}">${icon('chevron-left')}</button>
         <span class="sep"></span>
@@ -68,6 +74,8 @@ export function mountSidebar(root) {
   const list = root.querySelector('[data-list]')
   const settledBox = root.querySelector('[data-settled]')
   const search = root.querySelector('input[type="search"]')
+  const modeBtn = root.querySelector('[data-act="mode-menu"]')
+  const modeLabelEl = root.querySelector('[data-mode-label]')
   const histGroup = root.querySelector('.sb-hist')
   const back = root.querySelector('[data-act="back"]')
   const fwd = root.querySelector('[data-act="forward"]')
@@ -81,7 +89,78 @@ export function mountSidebar(root) {
   const telemetryBtn = root.querySelector('[data-act="telemetry"]')
   const conn = root.querySelector('[data-conn]')
 
+  function renderModeButton() {
+    const chat = isChatMode()
+    const lbl = chat ? t('mode.chat') : t('mode.code')
+    if (modeLabelEl) modeLabelEl.textContent = lbl
+    if (modeBtn) {
+      modeBtn.dataset.mode = chat ? 'chat' : 'code'
+      modeBtn.title = t('sidebar.mode.choose')
+      modeBtn.setAttribute('aria-label', `${t('sidebar.mode.choose')}: ${lbl}`)
+    }
+    if (addProjBtn) addProjBtn.classList.toggle('hidden', chat)
+    if (diffBtn) diffBtn.classList.toggle('hidden', chat)
+    if (telemetryBtn) telemetryBtn.classList.toggle('hidden', chat)
+    if (newThreadBtn) {
+      const tip = chat ? t('common.newChat') : t('common.newThread')
+      newThreadBtn.title = tip
+      newThreadBtn.setAttribute('aria-label', tip)
+    }
+    if (search) {
+      search.placeholder = chat ? t('sidebar.search.chatPlaceholder') : t('common.search')
+      search.setAttribute('aria-label', chat ? t('sidebar.search.chatAria') : t('sidebar.search.aria'))
+    }
+  }
+
+  function openModePicker(anchor) {
+    if (anchor.getAttribute('aria-expanded') === 'true') { closePopover(); return }
+    const current = state.appMode
+    const modes = [
+      { id: 'code', name: t('mode.code') },
+      { id: 'chat', name: t('mode.chat') },
+    ]
+    const box = el(`
+      <div class="mode-menu" role="menu" aria-label="${esc(t('sidebar.mode.choose'))}"></div>
+    `)
+    const buttons = []
+    for (const m of modes) {
+      const active = m.id === current
+      const item = el(`
+        <button type="button" class="mode-menu-item" data-pick-mode="${esc(m.id)}" role="menuitemradio" aria-checked="${active}">
+          <span class="mode-menu-name${m.id === 'chat' ? ' is-chat-grad' : ''}">${esc(m.name)}</span>
+          ${active ? icon('check', 'mode-menu-check') : ''}
+        </button>
+      `)
+      item.addEventListener('click', () => {
+        closePopover()
+        setAppMode(m.id)
+      })
+      box.appendChild(item)
+      buttons.push(item)
+    }
+    let idx = Math.max(0, modes.findIndex((m) => m.id === current))
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        idx = (idx + 1) % buttons.length
+        buttons[idx].focus()
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        idx = (idx - 1 + buttons.length) % buttons.length
+        buttons[idx].focus()
+      } else if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        closePopover()
+        anchor.focus({ preventScroll: true })
+      }
+    })
+    openPopover(anchor, box, { placement: 'bottom', align: 'start', className: 'popover-mode' })
+    requestAnimationFrame(() => buttons[idx]?.focus({ preventScroll: true }))
+  }
+
   function applyLocaleChrome() {
+    renderModeButton()
     histGroup?.setAttribute('aria-label', t('sidebar.history.aria'))
     if (back) {
       back.title = t('sidebar.history.backTitle', { shortcut: backShortcut() })
@@ -149,6 +228,7 @@ export function mountSidebar(root) {
     const act = btn.dataset.act
     const id = btn.closest('[data-id]')?.dataset.id
     switch (act) {
+      case 'mode-menu': openModePicker(btn); break
       case 'back': goBack(); break
       case 'forward': goForward(); break
       case 'add-project': openAddProject(); break
@@ -207,8 +287,10 @@ export function mountSidebar(root) {
     const active = th.id === state.activeThreadId
     const showTimes = state.settings?.showTimestamps !== false
     let meta
-    if (th.status === 'running') meta = `<span class="thread-time shimmer-text">${esc(t('sidebar.thread.working'))}</span>`
+    const hasQuestion = (state.pendingQuestions[th.id] || []).length > 0
+    if (hasQuestion) meta = `<span class="pill-pending">${esc(t('sidebar.thread.question'))}</span>`
     else if (th.status === 'waiting-approval' || th.pendingApprovals > 0) meta = `<span class="pill-pending">${esc(t('sidebar.thread.approval'))}</span>`
+    else if (th.status === 'running') meta = `<span class="thread-time shimmer-text">${esc(t('sidebar.thread.working'))}</span>`
     else if (th.status === 'error') meta = `<span class="thread-time err">${esc(t('common.error'))}</span>`
     else meta = showTimes ? `<span class="thread-time" data-time="${esc(th.updatedAt)}">${esc(fmtRelTime(th.updatedAt, { short: true }))}</span>` : ''
     const actions = settled
@@ -233,8 +315,12 @@ export function mountSidebar(root) {
   }
 
   function renderHubNav() {
-    const activeHub = state.route.type === 'hub' ? state.route.hub : null
     const navEl = root.querySelector('[data-hub-nav]')
+    if (isChatMode()) {
+      if (navEl) navEl.classList.add('hidden')
+      return
+    }
+    const activeHub = state.route.type === 'hub' ? state.route.hub : null
     const visible = new Set(
       Array.isArray(state.settings?.sidebarNavItems) ? state.settings.sidebarNavItems : ALL_SIDEBAR_NAV_IDS,
     )
@@ -269,11 +355,14 @@ export function mountSidebar(root) {
 
   function render() {
     const prevScroll = list.scrollTop
+    renderModeButton()
     renderHubNav()
+    const chat = isChatMode()
     const loc = getResolvedLocale()
     const q = state.ui.search.trim().toLocaleLowerCase(loc)
-    const open = state.threads.filter((th) => th.status !== 'settled')
-    const settled = state.threads.filter((th) => th.status === 'settled')
+    const modeThreads = state.threads.filter((th) => (chat ? isChatThread(th) : !isChatThread(th)))
+    const open = modeThreads.filter((th) => th.status !== 'settled')
+    const settled = modeThreads.filter((th) => th.status === 'settled')
     const cur = currentProjectId()
     const match = (th) => !q || (th.title || '').toLocaleLowerCase(loc).includes(q)
 
@@ -281,22 +370,6 @@ export function mountSidebar(root) {
     const workingThreads = workingOn
       ? open.filter((th) => th.status === 'running' || th.status === 'waiting-approval' || th.pendingApprovals > 0)
       : []
-
-    const groups = state.projects.map((p) => ({
-      id: p.id,
-      project: p,
-      name: p.name,
-      badge: p.badge || p.name.slice(0, 2),
-      threads: open.filter((th) => th.projectId === p.id),
-      nameMatch: !q || p.name.toLocaleLowerCase(loc).includes(q) || (p.path || '').toLocaleLowerCase(loc).includes(q),
-    }))
-    sortProjectGroups(groups)
-    const orphan = open.filter((th) => !th.projectId || !projectById(th.projectId))
-    if (orphan.length || !state.projects.length) {
-      const noProjectName = t('common.noProject')
-      const noProjMatch = !q || noProjectName.toLocaleLowerCase(loc).includes(q) || 'no project'.includes(q)
-      groups.push({ id: '', project: null, name: noProjectName, badge: null, threads: orphan, nameMatch: noProjMatch })
-    }
 
     let html = ''
     if (workingThreads.length) {
@@ -316,37 +389,72 @@ export function mountSidebar(root) {
       </section>`
     }
 
-    let shown = 0
-    for (const g of groups) {
-      const threads = g.nameMatch && q ? g.threads : g.threads.filter(match)
-      if (q && !g.nameMatch && !threads.length) continue
-      shown++
-      const key = g.id || '__none'
-      const collapsed = !q && state.ui.collapsed[key]
-      const hasImg = g.project && isImageProjectIcon(g.project.icon)
-      const tile = g.project ? projectTileHtml(g.project) : icon('folder')
-      html += `<section class="proj${collapsed ? ' collapsed' : ''}" data-pid="${esc(g.id)}">
-        <div class="proj-row${cur === key ? ' current' : ''}${g.id ? '' : ' no-project'}" data-act="toggle-project" role="button" tabindex="0" aria-expanded="${!collapsed}">
-          <span class="proj-tile${hasImg ? ' has-img' : ''}">${tile}</span>
-          <span class="proj-name truncate" dir="auto">${esc(g.name)}</span>
-          <span class="proj-actions">
-            <button type="button" class="icon-btn xs" data-act="project-new-thread" title="${esc(t('sidebar.project.newThreadIn', { name: bidi(g.name) }))}" aria-label="${esc(t('sidebar.project.newThreadAria'))}">${icon('plus')}</button>
-            ${g.id ? `<button type="button" class="icon-btn xs" data-act="project-edit" title="${esc(t('sidebar.project.editTitle'))}" aria-label="${esc(t('sidebar.project.editAria'))}">${icon('edit')}</button>` : ''}
-            ${g.id ? `<button type="button" class="icon-btn xs" data-act="project-delete" title="${esc(t('sidebar.project.remove'))}" aria-label="${esc(t('sidebar.project.remove'))}">${icon('trash')}</button>` : ''}
-          </span>
-          ${icon('chevron-down', 'proj-chev')}
-        </div>
-        <div class="proj-threads">
-          <div class="proj-threads-inner">
-            ${threads.length ? threads.map((th) => threadRow(th)).join('') : `<div class="sb-empty">${esc(q ? t('sidebar.empty.noMatchingThreads') : t('sidebar.empty.noThreads'))}</div>`}
+    if (chat) {
+      const matchedChats = open.filter(match)
+      if (matchedChats.length) {
+        html += `<section class="chat-list-section">
+          <div class="chat-list-head">
+            <span class="chat-list-title">${esc(t('sidebar.section.chats'))}</span>
+            <span class="sb-count">${esc(fmtNumber(matchedChats.length))}</span>
           </div>
-        </div>
-      </section>`
-    }
-    if (!shown) {
-      html = q
-        ? `<div class="sb-empty">${esc(t('sidebar.empty.noMatches', { query: bidi(state.ui.search) }))}</div>`
-        : `<div class="sb-empty">${esc(t('sidebar.empty.getStarted'))}</div>`
+          <div class="chat-list-items">
+            ${matchedChats.map((th) => threadRow(th)).join('')}
+          </div>
+        </section>`
+      } else {
+        html += q
+          ? `<div class="sb-empty">${esc(t('sidebar.empty.noMatches', { query: bidi(state.ui.search) }))}</div>`
+          : `<div class="sb-empty">${esc(t('sidebar.empty.noChats'))}</div>`
+      }
+    } else {
+      const groups = state.projects.map((p) => ({
+        id: p.id,
+        project: p,
+        name: p.name,
+        badge: p.badge || p.name.slice(0, 2),
+        threads: open.filter((th) => th.projectId === p.id),
+        nameMatch: !q || p.name.toLocaleLowerCase(loc).includes(q) || (p.path || '').toLocaleLowerCase(loc).includes(q),
+      }))
+      sortProjectGroups(groups)
+      const orphan = open.filter((th) => !th.projectId || !projectById(th.projectId))
+      if (orphan.length || !state.projects.length) {
+        const noProjectName = t('common.noProject')
+        const noProjMatch = !q || noProjectName.toLocaleLowerCase(loc).includes(q) || 'no project'.includes(q)
+        groups.push({ id: '', project: null, name: noProjectName, badge: null, threads: orphan, nameMatch: noProjMatch })
+      }
+
+      let shown = 0
+      for (const g of groups) {
+        const threads = g.nameMatch && q ? g.threads : g.threads.filter(match)
+        if (q && !g.nameMatch && !threads.length) continue
+        shown++
+        const key = g.id || '__none'
+        const collapsed = !q && state.ui.collapsed[key]
+        const hasImg = g.project && isImageProjectIcon(g.project.icon)
+        const tile = g.project ? projectTileHtml(g.project) : icon('folder')
+        html += `<section class="proj${collapsed ? ' collapsed' : ''}" data-pid="${esc(g.id)}">
+          <div class="proj-row${cur === key ? ' current' : ''}${g.id ? '' : ' no-project'}" data-act="toggle-project" role="button" tabindex="0" aria-expanded="${!collapsed}">
+            <span class="proj-tile${hasImg ? ' has-img' : ''}">${tile}</span>
+            <span class="proj-name truncate" dir="auto">${esc(g.name)}</span>
+            <span class="proj-actions">
+              <button type="button" class="icon-btn xs" data-act="project-new-thread" title="${esc(t('sidebar.project.newThreadIn', { name: bidi(g.name) }))}" aria-label="${esc(t('sidebar.project.newThreadAria'))}">${icon('plus')}</button>
+              ${g.id ? `<button type="button" class="icon-btn xs" data-act="project-edit" title="${esc(t('sidebar.project.editTitle'))}" aria-label="${esc(t('sidebar.project.editAria'))}">${icon('edit')}</button>` : ''}
+              ${g.id ? `<button type="button" class="icon-btn xs" data-act="project-delete" title="${esc(t('sidebar.project.remove'))}" aria-label="${esc(t('sidebar.project.remove'))}">${icon('trash')}</button>` : ''}
+            </span>
+            ${icon('chevron-down', 'proj-chev')}
+          </div>
+          <div class="proj-threads">
+            <div class="proj-threads-inner">
+              ${threads.length ? threads.map((th) => threadRow(th)).join('') : `<div class="sb-empty">${esc(q ? t('sidebar.empty.noMatchingThreads') : t('sidebar.empty.noThreads'))}</div>`}
+            </div>
+          </div>
+        </section>`
+      }
+      if (!shown) {
+        html = q
+          ? `<div class="sb-empty">${esc(t('sidebar.empty.noMatches', { query: bidi(state.ui.search) }))}</div>`
+          : `<div class="sb-empty">${esc(t('sidebar.empty.getStarted'))}</div>`
+      }
     }
     list.innerHTML = html
     list.scrollTop = prevScroll
@@ -388,7 +496,9 @@ export function mountSidebar(root) {
 
   on('projects', render)
   on('threads', render)
+  on('questions', render)
   on('route', render)
+  on('appMode', render)
   on('settings', render)
   on('locale', () => {
     applyLocaleChrome()

@@ -7,6 +7,7 @@ import {
 } from './core/i18n.js'
 import {
   state, on, emit, setUI, applySnapshot, applyServerEvent, setConnection, threadById, activeSummary, isRunning,
+  isChatMode, isChatThread,
 } from './core/store.js'
 import { navigate, goBack, goForward, onThreadGone } from './core/actions.js'
 import { toast, closePopover, hasPopover } from './core/util.js'
@@ -91,8 +92,10 @@ function notifyThreadEvent(threadId, kind, fallbackMsg) {
       ? t('app.notify.runError', { title: safeTitle })
       : kind === 'approval'
         ? t('app.notify.approvalNeeded', { title: safeTitle })
-        : t('app.notify.runFinished', { title: safeTitle })
-    toast(msg || fallbackMsg, kind === 'error' ? 'error' : kind === 'approval' ? 'info' : 'ok', 4200)
+        : kind === 'question'
+          ? t('app.notify.questionNeeded', { title: safeTitle })
+          : t('app.notify.runFinished', { title: safeTitle })
+    toast(msg || fallbackMsg, kind === 'error' ? 'error' : (kind === 'approval' || kind === 'question') ? 'info' : 'ok', 4200)
   }
 
   if (s?.desktopNotifications && hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
@@ -101,7 +104,9 @@ function notifyThreadEvent(threadId, kind, fallbackMsg) {
       ? t('app.desktopNotify.runFailed', { app: appName })
       : kind === 'approval'
         ? t('app.desktopNotify.approvalNeeded', { app: appName })
-        : t('app.desktopNotify.runFinished', { app: appName })
+        : kind === 'question'
+          ? t('app.desktopNotify.questionNeeded', { app: appName })
+          : t('app.desktopNotify.runFinished', { app: appName })
     try {
       const n = new Notification(heading, { body: safeTitle, tag: `sc-${kind}-${threadId}` })
       n.onclick = () => {
@@ -307,6 +312,7 @@ function bindKeys({ sidebar }) {
     }
 
     if (mod && !e.shiftKey && !e.altKey && (e.key === '`' || e.code === 'Backquote')) {
+      if (isChatMode()) return
       e.preventDefault()
       setUI({ terminalDrawer: !state.ui.terminalDrawer })
       return
@@ -351,17 +357,20 @@ function bindSocket() {
     if (ev.type === 'run_finished') {
       notifyThreadEvent(ev.thread_id, 'done', t('app.notify.fallback.runFinished'))
       if (
+        !isChatMode() &&
         state.settings?.autoOpenDiffOnFinish &&
         ev.thread_id === state.activeThreadId &&
         !state.ui.diffDrawer
       ) {
         const th = threadById(ev.thread_id)
-        if (th && (th.projectId || th.worktreePath)) setUI({ diffDrawer: true })
+        if (th && !isChatThread(th) && (th.projectId || th.worktreePath)) setUI({ diffDrawer: true })
       }
     } else if (ev.type === 'run_error') {
       notifyThreadEvent(ev.thread_id, 'error', t('app.notify.fallback.runFailed'))
     } else if (ev.type === 'approval_updated' && ev.approval?.state === 'pending') {
       notifyThreadEvent(ev.approval.threadId, 'approval', t('app.notify.fallback.approvalNeeded'))
+    } else if (ev.type === 'question_prompt' && ev.prompt?.threadId) {
+      notifyThreadEvent(ev.prompt.threadId, 'question', t('app.notify.fallback.questionNeeded'))
     } else if (ev.type === 'update_available' && ev.update?.updateAvailable) {
       const rawVer = ev.update.latestVersion || ev.update.latestTag
       const ver = rawVer ? bidi(rawVer) : t('app.update.newBuild')

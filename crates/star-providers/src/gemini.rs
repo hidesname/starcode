@@ -199,8 +199,10 @@ pub(crate) async fn run(ctx: &TurnCtx) -> Result<()> {
         let mut body = json!({
             "contents": contents,
             "systemInstruction": {"parts": [{"text": system_prompt(ctx)}]},
-            "tools": [{"functionDeclarations": decls}],
         });
+        if !decls.is_empty() {
+            body["tools"] = json!([{"functionDeclarations": decls}]);
+        }
         if let Some(t) = &thinking {
             body["generationConfig"] = json!({"thinkingConfig": t});
         }

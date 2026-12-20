@@ -3,7 +3,8 @@
 
 import { api, socket } from './api.js'
 import {
-  state, emit, on, setUI, setConfirmDeleteThread, pushHistory, stepHistory, setDetail, threadById, activeSummary,
+  state, emit, on, setUI, setConfirmDeleteThread, setAppModeState, isChatMode, isChatThread,
+  pushHistory, stepHistory, setDetail, threadById, activeSummary,
   composerSelection, composerPermission, contextCwd, pruneHistory, saveJSON,
 } from './store.js'
 import { toast, basename } from './util.js'
@@ -11,9 +12,59 @@ import { t, bidi } from './i18n.js'
 import { confirmDeleteThreadModal } from '../components/modals/confirmModal.js'
 
 let loadSeq = 0
+const lastRouteByMode = { code: null, chat: null }
+
+export function setAppMode(nextMode) {
+  const next = nextMode === 'chat' ? 'chat' : 'code'
+  const prev = state.appMode
+  if (next === prev) return
+  lastRouteByMode[prev] = state.route
+  setAppModeState(next)
+
+  if (next === 'chat') {
+    if (state.ui.terminalDrawer || state.ui.diffDrawer || state.ui.infoCard) {
+      setUI({ terminalDrawer: false, diffDrawer: false, infoCard: false })
+    }
+    state.draft.createWorktree = false
+    state.draft.turnMode = 'normal'
+    const remembered = lastRouteByMode.chat
+    if (remembered && remembered.type === 'thread' && isChatThread(threadById(remembered.id))) {
+      navigate(remembered, { push: true })
+    } else {
+      navigate({ type: 'new', projectId: null }, { push: true })
+    }
+  } else {
+    const remembered = lastRouteByMode.code
+    if (remembered && remembered.type === 'thread' && threadById(remembered.id) && !isChatThread(threadById(remembered.id))) {
+      navigate(remembered, { push: true })
+    } else if (remembered && (remembered.type === 'hub' || remembered.type === 'new')) {
+      navigate(remembered, { push: true })
+    } else {
+      navigate({ type: 'new', projectId: null }, { push: true })
+    }
+  }
+}
 
 export async function navigate(route, { push = true } = {}) {
+  if (route.type === 'hub' && isChatMode()) {
+    setAppModeState('code')
+  } else if (route.type === 'thread') {
+    const known = threadById(route.id)
+    if (known) {
+      const targetMode = isChatThread(known) ? 'chat' : 'code'
+      if (state.appMode !== targetMode) {
+        setAppModeState(targetMode)
+        if (targetMode === 'chat' && (state.ui.terminalDrawer || state.ui.diffDrawer || state.ui.infoCard)) {
+          setUI({ terminalDrawer: false, diffDrawer: false, infoCard: false })
+        }
+      }
+    }
+  } else if (route.type === 'new' && isChatMode() && route.projectId) {
+    route = { type: 'new', projectId: null }
+  }
+
   state.route = route
+  lastRouteByMode[state.appMode] = route
   if (push) pushHistory(route)
   if (state.ui.sidebarOpen) setUI({ sidebarOpen: false })
 
@@ -30,6 +81,14 @@ export async function navigate(route, { push = true } = {}) {
     try {
       const detail = await api.thread(route.id)
       if (seq !== loadSeq || state.activeThreadId !== route.id) return
+      const loadedMode = isChatThread(detail?.summary) ? 'chat' : 'code'
+      if (state.appMode !== loadedMode) {
+        setAppModeState(loadedMode)
+        if (loadedMode === 'chat' && (state.ui.terminalDrawer || state.ui.diffDrawer || state.ui.infoCard)) {
+          setUI({ terminalDrawer: false, diffDrawer: false, infoCard: false })
+        }
+        lastRouteByMode[loadedMode] = route
+      }
       socket.subscribeThread(route.id)
       setDetail(detail)
     } catch (err) {
@@ -55,7 +114,8 @@ export async function navigate(route, { push = true } = {}) {
     state.activeThreadId = null
     state.detail = null
     state.detailLoading = false
-    state.draft.createWorktree = !!state.settings?.defaultWorktree
+    state.draft.createWorktree = isChatMode() ? false : !!state.settings?.defaultWorktree
+    if (isChatMode()) state.draft.turnMode = 'normal'
     emit('route', route)
     emit('active')
     emit('composer:focus')
@@ -73,7 +133,7 @@ export function goForward() {
 }
 
 export function newThread(projectId = null) {
-  navigate({ type: 'new', projectId })
+  navigate({ type: 'new', projectId: isChatMode() ? null : projectId })
 }
 
 export function openThread(id) {
@@ -101,12 +161,13 @@ export async function send(text, onCreated, opts = {}) {
   const navigation = loadSeq
   const body = (text || '').trim()
   const attachments = Array.isArray(opts.attachments) ? opts.attachments : []
-  const turnMode = opts.turnMode || state.draft.turnMode || 'normal'
+  const chatMode = isChatMode() || (state.route.type === 'thread' && isChatThread(activeSummary()))
+  const turnMode = chatMode ? 'normal' : (opts.turnMode || state.draft.turnMode || 'normal')
   const queueIfRunning = !!opts.queueIfRunning
   if ((!body && !attachments.length) || state.sending) return false
 
   // Intercept `/handoff [goal]` on an active thread to create a clean fresh handoff thread.
-  if (state.route.type === 'thread' && state.activeThreadId && /^\/handoff(?:\s|$)/i.test(body)) {
+  if (!chatMode && state.route.type === 'thread' && state.activeThreadId && /^\/handoff(?:\s|$)/i.test(body)) {
     const goal = body.replace(/^\/handoff\s*/i, '').trim()
     await handoffThread(state.activeThreadId, goal || null)
     return true
@@ -124,18 +185,20 @@ export async function send(text, onCreated, opts = {}) {
   try {
     let threadId = state.route.type === 'thread' ? state.activeThreadId : null
     if (!threadId) {
-      const titleSource = body || (attachments.length ? t('actions.send.titleImage') : t('actions.send.titleNew'))
+      const titleSource = body || (attachments.length ? t('actions.send.titleImage') : (chatMode ? t('actions.send.titleNewChat') : t('actions.send.titleNew')))
       const title = titleSource.replace(/\s+/g, ' ').slice(0, 64).replace(/[\uD800-\uDBFF]$/, '')
       const detail = await api.createThread({
-        projectId: state.route.projectId || null,
+        projectId: chatMode ? null : (state.route.projectId || null),
+        kind: chatMode ? 'chat' : 'code',
         title,
         modelSelection,
         permissionMode,
-        createWorktree: !!state.draft.createWorktree,
+        createWorktree: chatMode ? false : !!state.draft.createWorktree,
       })
       threadId = detail.summary.id
       if (navigation === loadSeq && state.route === origin) {
         state.route = { type: 'thread', id: threadId }
+        lastRouteByMode[state.appMode] = state.route
         state.activeThreadId = threadId
         pushHistory(state.route)
         socket.subscribeThread(threadId)
@@ -364,6 +427,26 @@ export async function decide(approvalId, approved) {
     }
   } catch (err) {
     toast(t('actions.approval.failed', { error: bidi(err.message) }), 'error')
+  }
+}
+
+export async function answerQuestion(questionId, { threadId = null, answers = [], dismissed = false } = {}) {
+  try {
+    await api.answerQuestion(questionId, { answers, dismissed })
+    const tid = threadId || state.activeThreadId
+    if (tid && state.pendingQuestions[tid]) {
+      const next = state.pendingQuestions[tid].filter((q) => q.id !== questionId)
+      if (next.length) state.pendingQuestions[tid] = next
+      else delete state.pendingQuestions[tid]
+      if (state.detail && state.detail.summary.id === tid) {
+        state.detail.pendingQuestions = next.slice()
+      }
+      emit('questions', tid)
+    }
+    return true
+  } catch (err) {
+    toast(t('actions.question.failed', { error: bidi(err.message) }), 'error')
+    return false
   }
 }
 

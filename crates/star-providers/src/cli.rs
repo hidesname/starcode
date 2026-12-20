@@ -296,28 +296,38 @@ pub(crate) async fn run_cli(ctx: &TurnCtx, spec: CliSpec, mut parser: Box<dyn Li
 /// Build a single prompt for harnesses that don't receive our history natively.
 pub(crate) fn cli_prompt(ctx: &TurnCtx, max_len: usize) -> String {
     let ssh_prefix = if ctx.req.ssh_mcp.is_some() {
-        let mut s = String::from(
-            "<star_code_ssh_tools>\n\
-             Star Code has attached the `star-ssh` MCP server to this session with 5 SSH tools: \
-             `ssh_list_hosts`, `ssh_exec`, `ssh_install`, `ssh_read_file`, and `ssh_write_file`.\n\
-             ALWAYS use the `star-ssh` MCP tools (not local `ssh.exe`) when connecting to, running commands on, \
-             or installing packages on SSH servers — they automatically use Star Code's saved credentials, \
-             host fingerprints, and self-healing package installer.",
-        );
-        if !ctx.req.ssh_hosts.is_empty() {
-            s.push_str("\nSaved SSH servers (pass `host` by name, id, or user@host):");
-            for h in &ctx.req.ssh_hosts {
-                let mut meta = vec![format!("{}@{}:{}", h.username, h.host, h.port)];
-                if let Some(os) = h.last_os.as_deref().filter(|v| !v.is_empty()) {
-                    meta.push(os.to_string());
+        let mut s = String::new();
+        if !ctx.req.pure_chat {
+            s.push_str(
+                "<star_code_ssh_tools>\n\
+                 Star Code has attached the `star-ssh` MCP server to this session with SSH tools: \
+                 `ssh_list_hosts`, `ssh_exec`, `ssh_install`, `ssh_read_file`, `ssh_write_file`, and `ssh_edit_file`.\n\
+                 ALWAYS use the `star-ssh` MCP tools (not local `ssh.exe`) when connecting to, running commands on, \
+                 or installing packages on SSH servers — they automatically use Star Code's saved credentials, \
+                 host fingerprints, and self-healing package installer.",
+            );
+            if !ctx.req.ssh_hosts.is_empty() {
+                s.push_str("\nSaved SSH servers (pass `host` by name, id, or user@host):");
+                for h in &ctx.req.ssh_hosts {
+                    let mut meta = vec![format!("{}@{}:{}", h.username, h.host, h.port)];
+                    if let Some(os) = h.last_os.as_deref().filter(|v| !v.is_empty()) {
+                        meta.push(os.to_string());
+                    }
+                    if let Some(pm) = h.last_pkg_manager.as_deref().filter(|v| !v.is_empty()) {
+                        meta.push(format!("pkg:{pm}"));
+                    }
+                    s.push_str(&format!("\n- {} ({})", h.name, meta.join(" · ")));
                 }
-                if let Some(pm) = h.last_pkg_manager.as_deref().filter(|v| !v.is_empty()) {
-                    meta.push(format!("pkg:{pm}"));
-                }
-                s.push_str(&format!("\n- {} ({})", h.name, meta.join(" · ")));
             }
+            s.push_str("\n</star_code_ssh_tools>\n\n");
         }
-        s.push_str("\n</star_code_ssh_tools>\n\n");
+        s.push_str(&format!(
+            "<star_code_ask_question thread_id=\"{}\">\n\
+             Star Code provides an interactive `ask_question` tool on the `star-ssh` MCP server that opens a clean multiple-choice question card directly above the user's composer.\n\
+             Whenever you need clarification or a user decision before proceeding, call `ask_question` with `thread_id: \"{}\"` and `questions: [{{ question, options: [\"(Recommended) ...\", \"...\"], is_multi_select: false }}]` instead of asking multiple-choice questions in plain text. Do not number options or include an 'Other' option — Star Code adds both automatically.\n\
+             </star_code_ask_question>\n\n",
+            ctx.req.thread_id, ctx.req.thread_id
+        ));
         s
     } else {
         String::new()
@@ -335,7 +345,9 @@ pub(crate) fn cli_prompt(ctx: &TurnCtx, max_len: usize) -> String {
             )
         })
         .unwrap_or_default();
-    let plan_prefix = if ctx.req.turn_mode == star_protocol::TurnMode::Plan {
+    let plan_prefix = if ctx.req.pure_chat {
+        "<chat_mode>\nYou are in Chat mode (pure conversation). Do NOT read or edit local files, inspect directories, run shell commands, or invoke coding tools — answer directly and conversationally.\n</chat_mode>\n\n"
+    } else if ctx.req.turn_mode == star_protocol::TurnMode::Plan {
         "<plan_mode>\nYou are in read-only PLAN MODE. Do NOT modify files or run mutating commands; explore and produce a concrete step-by-step plan for user approval.\n</plan_mode>\n\n"
     } else {
         ""
@@ -493,6 +505,16 @@ pub(crate) fn input_summary(name: &str, input: &Value) -> String {
         .unwrap_or(name)
         .to_ascii_lowercase();
     match base_name.as_str() {
+        "ask_question" => {
+            let first = input
+                .get("questions")
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .and_then(|q| q.get("question"))
+                .and_then(Value::as_str)
+                .unwrap_or("Clarifying question");
+            return truncate(first, 200);
+        }
         "ssh_list_hosts" => return "List SSH servers".into(),
         "ssh_exec" => {
             let host = input.get("host").and_then(Value::as_str).unwrap_or("server");

@@ -16,8 +16,8 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use star_protocol::{
-    AddProjectScriptRequest, AppSettings, ApprovalDecisionRequest, ApprovalRequest,
-    AuthFlowSessionView, BootstrapSnapshot, CancelProviderAuthRequest, ChatMessage,
+    AddProjectScriptRequest, AnswerQuestionRequest, AppSettings, ApprovalDecisionRequest,
+    ApprovalRequest, AuthFlowSessionView, BootstrapSnapshot, CancelProviderAuthRequest, ChatMessage,
     CompleteProviderAuthRequest, ConnectorItem, CreateIdeaRequest, CreateProjectRequest,
     CreateScheduledTaskRequest, CreateSkillRequest, CreateThreadRequest, ForkThreadRequest,
     GitWorkspaceDiff, HostTelemetry, IdeaItem, InstallUpdateRequest, InstallUpdateResult,
@@ -88,6 +88,7 @@ pub fn api_router() -> Router<AppState> {
         )
         .route("/threads/{id}/diff", get(get_thread_diff))
         .route("/approvals/{id}", post(decide_approval))
+        .route("/questions/{id}", post(answer_question))
         .route("/providers", get(list_providers).post(upsert_provider))
         .route("/providers/{id}", delete(delete_provider))
         .route("/providers/{id}/test", post(test_provider))
@@ -292,8 +293,8 @@ async fn create_thread(
 ) -> Result<Json<ThreadDetail>, ApiError> {
     let mut summary = state.store.create_thread(&req)?;
 
-    // Optionally provision an isolated Git worktree for the thread.
-    if req.create_worktree.unwrap_or(false) {
+    // Optionally provision an isolated Git worktree for Code threads (never for Chat threads).
+    if req.kind != star_protocol::ThreadKind::Chat && req.create_worktree.unwrap_or(false) {
         if let Some(pid) = summary.project_id.as_deref() {
             if let Ok(project) = state.store.get_project(pid) {
                 if let Ok((branch, wt_path)) =
@@ -332,6 +333,7 @@ async fn get_thread_detail(
     }
     detail.todos = state.get_thread_todos(&id);
     detail.queued_messages = state.list_queued_views(&id);
+    detail.pending_questions = state.pending_questions_for_thread(&id);
     Ok(Json(detail))
 }
 
@@ -520,6 +522,7 @@ async fn handoff_thread(
     };
     let created = state.store.create_thread(&CreateThreadRequest {
         project_id: src.project_id.clone(),
+        kind: src.kind,
         title: Some(new_title),
         model_selection: Some(src.model_selection.clone()),
         permission_mode: Some(src.permission_mode.clone()),
@@ -682,6 +685,17 @@ async fn decide_approval(
 ) -> Result<Json<ApprovalRequest>, ApiError> {
     let updated = state.resolve_approval(&id, req.approved)?;
     Ok(Json(updated))
+}
+
+async fn answer_question(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<AnswerQuestionRequest>,
+) -> Result<Json<Value>, ApiError> {
+    state
+        .resolve_question(&id, req)
+        .map_err(|e| ApiError::not_found(e.to_string()))?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn list_providers(State(state): State<AppState>) -> Result<Json<Vec<ProviderView>>, ApiError> {
@@ -1476,6 +1490,7 @@ pub(crate) async fn execute_scheduled_task(
     });
     let summary = state.store.create_thread(&CreateThreadRequest {
         project_id,
+        kind: star_protocol::ThreadKind::Code,
         title: Some(format!("[Scheduled] {}", task.name)),
         model_selection: Some(selection.clone()),
         permission_mode: Some(settings.default_permission_mode.clone()),

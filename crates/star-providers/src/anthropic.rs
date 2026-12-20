@@ -323,9 +323,11 @@ pub(crate) async fn run(ctx: &TurnCtx) -> Result<()> {
             "max_tokens": if budget.is_some() { 32000 } else { 16000 },
             "system": system_prompt(ctx),
             "messages": messages,
-            "tools": tools,
             "stream": true,
         });
+        if !tools.is_empty() {
+            body["tools"] = json!(tools);
+        }
         if let Some(b) = budget {
             body["thinking"] = json!({"type": "enabled", "budget_tokens": b});
         }

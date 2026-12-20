@@ -13,6 +13,7 @@ fn project(s: &StarStore) -> Project {
 fn thread(s: &StarStore, project_id: Option<String>) -> ThreadSummary {
     s.create_thread(&CreateThreadRequest {
         project_id,
+        kind: ThreadKind::Code,
         title: Some("Fix bug".into()),
         model_selection: None,
         permission_mode: None,
@@ -171,6 +172,7 @@ fn thread_defaults_come_from_settings() {
     let untitled = s
         .create_thread(&CreateThreadRequest {
             project_id: None,
+            kind: ThreadKind::Code,
             title: None,
             model_selection: Some(ModelSelection {
                 provider_id: "codex-cli".into(),
@@ -182,8 +184,29 @@ fn thread_defaults_come_from_settings() {
         })
         .unwrap();
     assert_eq!(untitled.title, "New thread");
+    assert_eq!(untitled.kind, ThreadKind::Code);
     assert_eq!(untitled.model_selection.provider_id, "codex-cli");
     assert_eq!(untitled.permission_mode, PermissionMode::FullAccess);
+
+    let p = project(&s);
+    let chat = s
+        .create_thread(&CreateThreadRequest {
+            project_id: Some(p.id.clone()),
+            kind: ThreadKind::Chat,
+            title: None,
+            model_selection: None,
+            permission_mode: None,
+            create_worktree: Some(true),
+        })
+        .unwrap();
+    assert_eq!(chat.kind, ThreadKind::Chat);
+    assert_eq!(chat.project_id, None, "chat threads must never bind to a code project");
+    assert_eq!(chat.title, "New chat");
+
+    let m = s.add_message(&msg(&chat.id, MessageRole::User, "Hello chat")).unwrap();
+    let forked = s.fork_thread_at_message(&chat.id, &m.id).unwrap();
+    assert_eq!(forked.summary.kind, ThreadKind::Chat, "forking a chat thread must preserve Chat kind");
+    assert_eq!(forked.summary.project_id, None);
 }
 
 #[test]
@@ -192,6 +215,7 @@ fn thread_requires_existing_project() {
     let err = s
         .create_thread(&CreateThreadRequest {
             project_id: Some("nope".into()),
+            kind: ThreadKind::Code,
             title: None,
             model_selection: None,
             permission_mode: None,

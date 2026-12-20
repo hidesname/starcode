@@ -1,8 +1,8 @@
 use crate::error::ApiError;
 use crate::state::{AppState, ServerApprovalGate};
 use star_protocol::{
-    ChatMessage, Checkpoint, MessageRole, QueuedMessageView, SendMessageRequest, ServerEvent,
-    ThreadStatus, ToolStep, ToolStepStatus, TurnMode,
+    ChatMessage, Checkpoint, MessageRole, PermissionMode, QueuedMessageView, SendMessageRequest,
+    ServerEvent, ThreadKind, ThreadStatus, ToolStep, ToolStepStatus, TurnMode,
 };
 use star_providers::{AgentEvent, RunRequest};
 use star_store::{ThreadUpdate, new_id, now_rfc3339};
@@ -52,6 +52,7 @@ pub async fn dispatch_user_message(
     // Resolve model selection & provider credentials (including auto-refreshing OAuth tokens
     // from OS Credential Manager) BEFORE taking the synchronous `active_runs` lock.
     let initial_thread = state.store.get_thread(&thread_id)?;
+    let is_chat = initial_thread.kind == ThreadKind::Chat;
     let requested_model_selection = req
         .model_selection
         .clone()
@@ -62,31 +63,39 @@ pub async fn dispatch_user_message(
     )
     .await?;
 
-    let cwd_pre = state
-        .resolve_thread_cwd_checked(&thread_id)
-        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let cwd_pre = if is_chat {
+        None
+    } else {
+        state
+            .resolve_thread_cwd_checked(&thread_id)
+            .map_err(|e| ApiError::bad_request(e.to_string()))?
+    };
 
     // Discover trust-gated workspace rules & skills outside the synchronous `active_runs` lock.
-    let (workspace_instructions, skills) = if let Some(ref dir) = cwd_pre {
-        let dir_str = dir.to_string_lossy().to_string();
-        let trusted = state.store.is_workspace_trusted(&dir_str).unwrap_or(false);
-        let dir_bg = dir.clone();
-        let projects = state.store.list_projects().unwrap_or_default();
-        let data_dir = state.data_dir.clone();
-        tokio::task::spawn_blocking(move || {
-            let wi = star_workspace::instructions::discover_workspace_instructions(
-                &dir_bg,
-                trusted,
-                star_workspace::instructions::DEFAULT_MAX_RULE_BYTES,
-            );
-            let mut sk = star_workspace::discover_skills(&projects, &data_dir);
-            if !trusted {
-                sk.retain(|s| s.scope != "project");
-            }
-            (Some(wi), sk)
-        })
-        .await
-        .unwrap_or((None, Vec::new()))
+    let (workspace_instructions, skills) = if !is_chat {
+        if let Some(ref dir) = cwd_pre {
+            let dir_str = dir.to_string_lossy().to_string();
+            let trusted = state.store.is_workspace_trusted(&dir_str).unwrap_or(false);
+            let dir_bg = dir.clone();
+            let projects = state.store.list_projects().unwrap_or_default();
+            let data_dir = state.data_dir.clone();
+            tokio::task::spawn_blocking(move || {
+                let wi = star_workspace::instructions::discover_workspace_instructions(
+                    &dir_bg,
+                    trusted,
+                    star_workspace::instructions::DEFAULT_MAX_RULE_BYTES,
+                );
+                let mut sk = star_workspace::discover_skills(&projects, &data_dir);
+                if !trusted {
+                    sk.retain(|s| s.scope != "project");
+                }
+                (Some(wi), sk)
+            })
+            .await
+            .unwrap_or((None, Vec::new()))
+        } else {
+            (None, Vec::new())
+        }
     } else {
         (None, Vec::new())
     };
@@ -94,7 +103,7 @@ pub async fn dispatch_user_message(
     // Capture a pre-turn baseline checkpoint if this is the first turn in a Git repo and auto-checkpoints are on.
     let settings = state.store.get_settings().unwrap_or_default();
     let mut pre_turn_cp: Option<Checkpoint> = None;
-    if settings.auto_checkpoints {
+    if !is_chat && settings.auto_checkpoints {
         if let Some(ref dir) = cwd_pre {
             let has_any_cp = state
                 .store
@@ -126,17 +135,26 @@ pub async fn dispatch_user_message(
     let thread = state.store.get_thread(&thread_id)?;
 
     let model_selection = requested_model_selection;
-    let permission_mode = req
-        .permission_mode
-        .unwrap_or_else(|| thread.permission_mode.clone());
-    let turn_mode = req.turn_mode.clone();
+    let permission_mode = if is_chat {
+        PermissionMode::Supervised
+    } else {
+        req.permission_mode
+            .unwrap_or_else(|| thread.permission_mode.clone())
+    };
+    let turn_mode = if is_chat {
+        TurnMode::Normal
+    } else {
+        req.turn_mode.clone()
+    };
     let attachments = req.attachments.clone();
     let cwd = cwd_pre.map(|p| p.to_string_lossy().to_string());
 
     let mut existing_messages = state.store.list_messages(&thread_id)?;
     cancel_previous(&state, &thread_id, runs.remove(&thread_id));
     let new_title = if existing_messages.is_empty()
-        && (thread.title == "New thread" || thread.title.trim().is_empty())
+        && (thread.title == "New thread"
+            || thread.title == "New chat"
+            || thread.title.trim().is_empty())
     {
         Some(derive_thread_title(&text))
     } else {
@@ -281,27 +299,31 @@ pub async fn dispatch_user_message(
     let mut history = existing_messages;
     history.push(user_msg.clone());
 
-    let effective_prompt = if let Some(rest) = text.strip_prefix("/subagent ") {
-        let task = rest.trim();
-        if task.is_empty() {
-            text.clone()
+    let effective_prompt = if !is_chat {
+        if let Some(rest) = text.strip_prefix("/subagent ") {
+            let task = rest.trim();
+            if task.is_empty() {
+                text.clone()
+            } else {
+                format!(
+                    "Delegate the following task to a subagent (using `spawn_subagent` or your subagent tool with a clear role title), then summarize the subagent's findings concisely for the user:\n\n{task}"
+                )
+            }
         } else {
-            format!(
-                "Delegate the following task to a subagent (using `spawn_subagent` or your subagent tool with a clear role title), then summarize the subagent's findings concisely for the user:\n\n{task}"
-            )
+            text.clone()
         }
     } else {
         text.clone()
     };
 
-    let (ssh_hosts, ssh_mcp) = if settings.enable_ssh_tools {
-        (
-            state.store.list_ssh_hosts().unwrap_or_default(),
-            Some(state.ssh_mcp_endpoint()),
-        )
+    let ssh_hosts = if !is_chat && settings.enable_ssh_tools {
+        state.store.list_ssh_hosts().unwrap_or_default()
     } else {
-        (Vec::new(), None)
+        Vec::new()
     };
+    // Always attach Star Code's loopback MCP endpoint so wrapped CLIs (`agy`, `claude`, `codex`,
+    // `opencode`) can invoke `ask_question` (and SSH tools when enabled in Code mode).
+    let ssh_mcp = Some(state.ssh_mcp_endpoint());
     let custom_instructions = {
         let trimmed = settings.custom_instructions.trim();
         if trimmed.is_empty() {
@@ -329,9 +351,14 @@ pub async fn dispatch_user_message(
         attachments,
         turn_mode,
         workspace_instructions,
-        mcp_pool: Some(state.mcp_pool.clone()),
+        mcp_pool: if is_chat {
+            None
+        } else {
+            Some(state.mcp_pool.clone())
+        },
         data_dir: Some(state.data_dir.clone()),
         skills,
+        pure_chat: is_chat,
     };
 
     let state_bg = state.clone();
@@ -363,6 +390,7 @@ struct LiveMessageGuard {
 impl Drop for LiveMessageGuard {
     fn drop(&mut self) {
         self.state.clear_live_message(&self.thread_id, &self.message_id);
+        self.state.cancel_questions_for_thread(&self.thread_id);
     }
 }
 
@@ -881,6 +909,7 @@ fn cancel_previous(state: &AppState, thread_id: &str, sender: Option<watch::Send
     if let Some(cancel_tx) = sender {
         let _ = cancel_tx.send(true);
     }
+    state.cancel_questions_for_thread(thread_id);
     if let Ok(declined) = state.store.decline_pending_approvals(thread_id) {
         for approval in declined {
             if let Ok(mut map) = state.pending_approvals.lock() {
