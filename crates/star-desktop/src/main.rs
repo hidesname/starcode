@@ -203,7 +203,52 @@ fn open_external_url(url: &str) {
     }
 }
 
+fn parse_wait_pid_arg() -> Option<u32> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--wait-pid" {
+            return args.next().and_then(|v| v.parse::<u32>().ok());
+        }
+        if let Some(rest) = arg.strip_prefix("--wait-pid=") {
+            return rest.parse::<u32>().ok();
+        }
+    }
+    None
+}
+
+/// When relaunched by an in-app self-update (`--wait-pid <old_pid>`), wait for the previous
+/// Star Code instance to exit before binding port 7410, opening WebView2, or sweeping `.old` files.
+fn wait_for_parent_exit_if_requested() {
+    let Some(pid) = parse_wait_pid_arg() else {
+        return;
+    };
+    if pid == 0 || pid == std::process::id() {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{
+            OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+        };
+        unsafe {
+            if let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+                let _ = WaitForSingleObject(handle, 15_000);
+                let _ = CloseHandle(handle);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        std::thread::sleep(Duration::from_millis(800));
+    }
+}
+
 fn main() -> anyhow::Result<()> {
+    wait_for_parent_exit_if_requested();
+
     let smoke_test = std::env::args().any(|a| a == "--smoke-test")
         || std::env::var("STAR_CODE_SMOKE_TEST").is_ok();
 

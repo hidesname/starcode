@@ -1064,6 +1064,8 @@ pub struct BootstrapSnapshot {
     pub available_update: Option<UpdateCheckResult>,
     #[serde(default)]
     pub quotas: Vec<ProviderQuotaSnapshot>,
+    #[serde(default)]
+    pub app_version: Option<String>,
 }
 
 /// Real-time events streamed from the Rust daemon to connected clients over `/ws`.

@@ -1803,16 +1803,20 @@ export function mountSettings() {
     updateInstalling = true
     updateError = ''
     renderBody()
+    let relaunching = false
     try {
       const ch = state.settings?.updateChannel || 'stable'
       const res = await api.installUpdate(ch)
+      relaunching = !!res?.restarted
       toast(res?.message || t('settings.maintenance.toast.installed'), 'ok', 6000)
     } catch (err) {
       updateError = err.message || t('settings.maintenance.update.installFailed')
       toast(t('settings.maintenance.toast.installFailedWith', { error: bidi(updateError) }), 'error', 5000)
     } finally {
-      updateInstalling = false
-      renderBody()
+      if (!relaunching) {
+        updateInstalling = false
+        renderBody()
+      }
     }
   }
 
@@ -1841,7 +1845,7 @@ export function mountSettings() {
     const telemOn = s ? s.telemetryEnabled !== false : true
     const epVal = telemetryEndpointDraft !== null ? telemetryEndpointDraft : (s?.telemetryEndpoint || '')
     const u = updateInfo || state.availableUpdate
-    const curVer = u?.currentVersion || '0.2.0'
+    const curVer = u?.currentVersion || state.appVersion || '0.2.3'
     const curCommit = u?.currentCommit ? ` (${u.currentCommit.slice(0, 7)})` : ''
     const statusBadge = updateBusy
       ? `<span class="badge info">${esc(t('settings.maintenance.update.checking'))}</span>`
@@ -2036,10 +2040,11 @@ export function mountSettings() {
       : state.connection === 'connecting'
         ? t('settings.connection.connecting')
         : t('settings.connection.offline')
+    const aboutVer = state.appVersion || state.availableUpdate?.currentVersion || '0.2.3'
     return `<div class="about-hero" data-setting-key="aboutInfo">
         <img src="/assets/starsides.svg" alt="" />
         <span class="name">${esc(t('app.title'))}</span>
-        <button type="button" class="about-ver-pill mono" data-about-ver>v0.2.0</button>
+        <button type="button" class="about-ver-pill mono" data-about-ver>v${esc(aboutVer)}</button>
         <span class="tag">${esc(t('settings.about.tagline'))}</span>
       </div>
       <div class="set-card">

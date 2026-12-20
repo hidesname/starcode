@@ -22,13 +22,52 @@ pub fn github_repo() -> String {
         .unwrap_or_else(|| DEFAULT_GITHUB_REPO.to_string())
 }
 
-/// Remove any leftover `Star Code.exe.old` created during a previous self-update.
-pub fn cleanup_old_binary(app_root: &Path) {
-    let old_root = app_root.join("Star Code.exe.old");
-    let _ = std::fs::remove_file(&old_root);
+/// Remove any leftover `Star Code.exe.old*` / `WebView2Loader.dll.old*` backups and stale
+/// `stage-*` update directories created during previous in-app self-updates.
+pub fn cleanup_old_binary(app_root: &Path, data_dir: &Path) {
+    sweep_old_binaries_in(app_root);
     if let Ok(exe) = std::env::current_exe() {
-        let old_exe = exe.with_extension("exe.old");
-        let _ = std::fs::remove_file(&old_exe);
+        if let Some(dir) = exe.parent() {
+            if dir != app_root {
+                sweep_old_binaries_in(dir);
+            }
+        }
+    }
+    let updates_dir = data_dir.join("updates");
+    if let Ok(rd) = std::fs::read_dir(&updates_dir) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name.starts_with("stage-") && entry.path().is_dir() {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+}
+
+fn sweep_old_binaries_in(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name.starts_with("star code.exe.old")
+            || name.starts_with("star-code.exe.old")
+            || name.starts_with("webview2loader.dll.old")
+        {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+struct StagingGuard(PathBuf);
+
+impl Drop for StagingGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -353,6 +392,7 @@ pub async fn download_and_install_update(
     tokio::fs::create_dir_all(&staging)
         .await
         .context("creating update staging dir")?;
+    let staging_guard = StagingGuard(staging.clone());
 
     // 1. Download archive bytes over HTTPS
     let resp = http
@@ -382,7 +422,6 @@ pub async fn download_and_install_update(
             if let Some(expected) = parse_checksum_for_asset(&text, &asset_name) {
                 let actual = sha256_hex(&bytes);
                 if actual != expected {
-                    let _ = tokio::fs::remove_dir_all(&staging).await;
                     bail!("SHA-256 checksum mismatch! Expected {expected}, got {actual}. Update aborted.");
                 }
             }
@@ -405,40 +444,44 @@ pub async fn download_and_install_update(
         bail!("Unsupported update archive format: {asset_name}");
     }
 
-    // Locate extracted binary & optional `web/` directory (supports flat or 1-level nested zip).
-    let (new_exe, new_web) = find_extracted_payload(&extract_dir);
-    let new_exe = new_exe.ok_or_else(|| {
+    // Locate extracted binary, optional `WebView2Loader.dll`, & `web/` directory (flat or 1-level nested).
+    let payload = find_extracted_payload(&extract_dir);
+    let new_exe = payload.exe.ok_or_else(|| {
         anyhow!("Update archive did not contain 'Star Code.exe' (or 'star-code.exe')")
     })?;
 
-    // Copy updated `web/` assets first (safe live replace).
-    if let Some(src_web) = new_web {
-        let dst_web = app_root.join("web");
-        copy_dir_recursive(&src_web, &dst_web)
-            .with_context(|| format!("updating web assets in {}", dst_web.display()))?;
-    }
-
-    // Atomic Windows exe swap: Windows permits renaming a currently-running .exe!
+    // Swap the executable FIRST using a unique `.old.<pid>.<id>` backup name so we never collide
+    // with a still-locked `.old` file and never leave `web/` mismatched if replacing the exe fails.
     let target_exe = app_root.join("Star Code.exe");
-    let backup_exe = app_root.join("Star Code.exe.old");
-    let _ = std::fs::remove_file(&backup_exe);
-    if target_exe.exists() {
-        std::fs::rename(&target_exe, &backup_exe)
-            .context("renaming active Star Code.exe to Star Code.exe.old")?;
-    }
-    if let Err(e) = std::fs::copy(&new_exe, &target_exe) {
-        // Roll back rename if copy failed
-        let _ = std::fs::rename(&backup_exe, &target_exe);
-        return Err(e).context("installing new Star Code.exe");
+    let exe_backup = swap_file_atomic(&target_exe, &new_exe, "Star Code.exe")?;
+
+    if let Some(ref src_dll) = payload.webview2_dll {
+        let target_dll = app_root.join("WebView2Loader.dll");
+        if let Err(err) = swap_file_atomic(&target_dll, src_dll, "WebView2Loader.dll") {
+            rollback_swap(&target_exe, exe_backup.as_deref());
+            return Err(err);
+        }
     }
 
-    let _ = tokio::fs::remove_dir_all(&staging).await;
+    if let Some(ref src_web) = payload.web {
+        let dst_web = app_root.join("web");
+        if let Err(err) = copy_dir_recursive(src_web, &dst_web)
+            .with_context(|| format!("updating web assets in {}", dst_web.display()))
+        {
+            rollback_swap(&target_exe, exe_backup.as_deref());
+            return Err(err);
+        }
+    }
 
-    // Launch the freshly installed desktop app detached and schedule graceful exit of this instance.
-    let restarted = spawn_detached(&target_exe, app_root);
+    // Clean staging immediately before spawning the replacement process.
+    drop(staging_guard);
+
+    // Launch the freshly installed desktop app with `--wait-pid <current_pid>` so it waits for
+    // this instance to exit cleanly before binding port 7410, opening WebView2, and sweeping `.old` files.
+    let restarted = spawn_relaunch(&target_exe, app_root, std::process::id());
     if restarted {
         tokio::spawn(async {
-            tokio::time::sleep(Duration::from_millis(1200)).await;
+            tokio::time::sleep(Duration::from_millis(450)).await;
             std::process::exit(0);
         });
     }
@@ -506,8 +549,14 @@ async fn extract_zip(archive: &Path, dest: &Path) -> Result<()> {
     }
 }
 
-fn find_extracted_payload(root: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
-    let check_dir = |d: &Path| -> (Option<PathBuf>, Option<PathBuf>) {
+struct ExtractedPayload {
+    exe: Option<PathBuf>,
+    web: Option<PathBuf>,
+    webview2_dll: Option<PathBuf>,
+}
+
+fn find_extracted_payload(root: &Path) -> ExtractedPayload {
+    let check_dir = |d: &Path| -> ExtractedPayload {
         let exe = ["Star Code.exe", "star-code.exe"]
             .iter()
             .map(|n| d.join(n))
@@ -516,23 +565,86 @@ fn find_extracted_payload(root: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
             let w = d.join("web");
             if w.join("index.html").is_file() { Some(w) } else { None }
         };
-        (exe, web)
+        let webview2_dll = {
+            let dll = d.join("WebView2Loader.dll");
+            if dll.is_file() { Some(dll) } else { None }
+        };
+        ExtractedPayload {
+            exe,
+            web,
+            webview2_dll,
+        }
     };
-    let (exe, web) = check_dir(root);
-    if exe.is_some() {
-        return (exe, web);
+    let top = check_dir(root);
+    if top.exe.is_some() {
+        return top;
     }
     if let Ok(rd) = std::fs::read_dir(root) {
         for entry in rd.flatten() {
             if entry.path().is_dir() {
-                let (e, w) = check_dir(&entry.path());
-                if e.is_some() {
-                    return (e, w.or(web));
+                let nested = check_dir(&entry.path());
+                if nested.exe.is_some() {
+                    return ExtractedPayload {
+                        exe: nested.exe,
+                        web: nested.web.or(top.web),
+                        webview2_dll: nested.webview2_dll.or(top.webview2_dll),
+                    };
                 }
             }
         }
     }
-    (None, web)
+    top
+}
+
+/// Atomically replace `target` with `source` on Windows by renaming the active file to a unique
+/// `.old.<pid>.<short_id>` backup first (so a locked legacy `.old` file can never cause `os error 5`).
+fn swap_file_atomic(target: &Path, source: &Path, label: &str) -> Result<Option<PathBuf>> {
+    let backup = if target.exists() {
+        let parent = target
+            .parent()
+            .ok_or_else(|| anyhow!("target path has no parent directory: {}", target.display()))?;
+        let file_name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(label);
+        let short_id = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let backup_path = parent.join(format!("{file_name}.old.{}.{short_id}", std::process::id()));
+        if let Err(err) = std::fs::rename(target, &backup_path) {
+            if err.kind() == std::io::ErrorKind::PermissionDenied {
+                return Err(err).with_context(|| {
+                    format!(
+                        "Permission denied replacing {label} in {}. Close any other running Star Code windows or run StarCode-Setup-x64.exe to update",
+                        parent.display()
+                    )
+                });
+            }
+            return Err(err).with_context(|| {
+                format!(
+                    "renaming active {label} to {}",
+                    backup_path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                )
+            });
+        }
+        Some(backup_path)
+    } else {
+        None
+    };
+
+    if let Err(err) = std::fs::copy(source, target) {
+        rollback_swap(target, backup.as_deref());
+        return Err(err).with_context(|| format!("installing new {label}"));
+    }
+    Ok(backup)
+}
+
+fn rollback_swap(target: &Path, backup: Option<&Path>) {
+    if let Some(backup_path) = backup {
+        let _ = std::fs::remove_file(target);
+        let _ = std::fs::rename(backup_path, target);
+    }
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
@@ -550,16 +662,16 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-fn spawn_detached(exe: &Path, cwd: &Path) -> bool {
+fn spawn_relaunch(exe: &Path, cwd: &Path, wait_pid: u32) -> bool {
     let mut cmd = std::process::Command::new(exe);
-    cmd.current_dir(cwd);
+    cmd.current_dir(cwd)
+        .arg("--wait-pid")
+        .arg(wait_pid.to_string());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
     }
     cmd.spawn().is_ok()
 }
@@ -651,5 +763,60 @@ mod tests {
             parse_checksum_for_asset(&sums, "star-code-windows-x64.zip").as_deref(),
             Some(h.as_str())
         );
+    }
+
+    #[test]
+    fn swap_file_atomic_uses_unique_backup_and_cleanup_sweeps_all() {
+        let root = std::env::temp_dir().join(format!(
+            "starcode-updater-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let data_dir = root.join(".star-data");
+        let stale_stage = data_dir.join("updates").join("stage-stale123");
+        std::fs::create_dir_all(&stale_stage).unwrap();
+        std::fs::write(stale_stage.join("archive.zip"), b"stale").unwrap();
+
+        let target = root.join("Star Code.exe");
+        let legacy_old = root.join("Star Code.exe.old");
+        let new_src = root.join("new-bin.exe");
+        std::fs::write(&target, b"v0.2.0").unwrap();
+        std::fs::write(&legacy_old, b"locked-legacy").unwrap();
+        std::fs::write(&new_src, b"v0.2.3").unwrap();
+
+        let backup = swap_file_atomic(&target, &new_src, "Star Code.exe")
+            .unwrap()
+            .expect("backup path created");
+        assert_ne!(backup, legacy_old);
+        assert_eq!(std::fs::read(&target).unwrap(), b"v0.2.3");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"v0.2.0");
+        assert_eq!(std::fs::read(&legacy_old).unwrap(), b"locked-legacy");
+
+        cleanup_old_binary(&root, &data_dir);
+        assert!(!legacy_old.exists(), "legacy .old file should be removed");
+        assert!(!backup.exists(), "unique .old.<pid>.<id> file should be removed");
+        assert!(!stale_stage.exists(), "stale stage-* directory should be removed");
+        assert!(target.exists(), "active Star Code.exe must remain untouched");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn find_extracted_payload_detects_exe_web_and_dll() {
+        let root = std::env::temp_dir().join(format!(
+            "starcode-payload-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let nested = root.join("star-code-windows-x64");
+        std::fs::create_dir_all(nested.join("web")).unwrap();
+        std::fs::write(nested.join("Star Code.exe"), b"exe").unwrap();
+        std::fs::write(nested.join("WebView2Loader.dll"), b"dll").unwrap();
+        std::fs::write(nested.join("web").join("index.html"), b"<html></html>").unwrap();
+
+        let payload = find_extracted_payload(&root);
+        assert_eq!(payload.exe, Some(nested.join("Star Code.exe")));
+        assert_eq!(payload.web, Some(nested.join("web")));
+        assert_eq!(payload.webview2_dll, Some(nested.join("WebView2Loader.dll")));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

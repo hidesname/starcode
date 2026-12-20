@@ -1802,20 +1802,52 @@ async fn install_update(
     State(state): State<AppState>,
     Json(req): Json<InstallUpdateRequest>,
 ) -> Result<Json<InstallUpdateResult>, ApiError> {
-    let settings = state.store.get_settings()?;
+    if !state.try_begin_update() {
+        return Err(ApiError::bad_request(
+            "An update installation is already in progress.",
+        ));
+    }
+    let settings = match state.store.get_settings() {
+        Ok(s) => s,
+        Err(err) => {
+            state.finish_update();
+            return Err(err.into());
+        }
+    };
     let channel = req
         .channel
         .as_deref()
         .filter(|c| matches!(*c, "stable" | "nightly"))
-        .unwrap_or(&settings.update_channel);
-    let res = crate::updater::download_and_install_update(
-        state.runner.http_client(),
-        &state.app_root,
-        &state.data_dir,
-        channel,
-    )
-    .await
-    .map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+        .unwrap_or(&settings.update_channel)
+        .to_string();
+
+    // Run installation in a detached Tokio task so even if the WebView/browser disconnects or
+    // reloads mid-request, the binary + web/ swap and relaunch always run to completion.
+    let task_state = state.clone();
+    let handle = tokio::spawn(async move {
+        let result = crate::updater::download_and_install_update(
+            task_state.runner.http_client(),
+            &task_state.app_root,
+            &task_state.data_dir,
+            &channel,
+        )
+        .await;
+        match &result {
+            // Keep `updating = true` when relaunching so `spawn_web_watcher` stays quiet
+            // during the brief grace period before this process exits.
+            Ok(res) if res.restarted => {}
+            _ => task_state.finish_update(),
+        }
+        result
+    });
+
+    let res = handle
+        .await
+        .map_err(|e| {
+            state.finish_update();
+            ApiError::bad_request(format!("Update task aborted unexpectedly: {e}"))
+        })?
+        .map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
     Ok(Json(res))
 }
 

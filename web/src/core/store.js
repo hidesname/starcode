@@ -45,6 +45,7 @@ export const state = {
   trustedWorkspaces: [], // normalized trusted paths
   settings: null, // AppSettings
   availableUpdate: null, // UpdateCheckResult | null
+  appVersion: null, // string | null
 
   // Routing & history stack
   route: { type: 'new', projectId: null }, // {type:'thread', id} | {type:'new', projectId} | {type:'hub', hub}
@@ -272,6 +273,7 @@ export function applySnapshot(snap) {
   state.trustedWorkspaces = snap.trustedWorkspaces || []
   state.settings = snap.settings || state.settings
   if (snap.availableUpdate) state.availableUpdate = snap.availableUpdate
+  if (snap.appVersion) state.appVersion = snap.appVersion
   if (state.settings && typeof state.settings.confirmDeleteThread === 'boolean') {
     state.ui.confirmDeleteThread = state.settings.confirmDeleteThread
   }

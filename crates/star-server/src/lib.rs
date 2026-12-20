@@ -199,8 +199,8 @@ pub async fn start_server(opts: ServerOptions) -> anyhow::Result<RunningServer> 
         .unwrap_or_else(resolve_data_dir);
     let state = AppState::with_data_dir(store, web_dir.clone(), data_dir);
 
-    // Clean up any leftover `Star Code.exe.old` from a previous in-app self-update.
-    updater::cleanup_old_binary(&state.app_root);
+    // Clean up any leftover `Star Code.exe.old*` binaries and stale staging dirs from previous self-updates.
+    updater::cleanup_old_binary(&state.app_root, &state.data_dir);
 
     // Non-blocking minimal anonymous telemetry heartbeat (strictly opt-out & respects DO_NOT_TRACK).
     telemetry_client::spawn_telemetry_loop(state.clone());
@@ -399,10 +399,19 @@ fn spawn_web_watcher(web_dir: PathBuf, state: AppState) {
         let mut interval = tokio::time::interval(Duration::from_millis(500));
         loop {
             interval.tick().await;
+            // Pause web hot-reload broadcasts while an in-app self-update is replacing `web/`
+            // so the WebView doesn't reload mid-update and abort the install request.
+            if state.is_updating() {
+                continue;
+            }
             let dir = web_dir.clone();
             let Ok(curr) = tokio::task::spawn_blocking(move || snapshot_tree(&dir)).await else {
                 continue;
             };
+            if state.is_updating() {
+                prev = curr;
+                continue;
+            }
             if curr != prev {
                 let mut changed_non_css = false;
                 for (path, stamp) in &curr {

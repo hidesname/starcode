@@ -63,6 +63,7 @@ pub struct AppState {
     pub auth_flows: AuthFlowManager,
     pub server_origin: Arc<Mutex<String>>,
     pub latest_update: Arc<Mutex<Option<UpdateCheckResult>>>,
+    pub updating: Arc<AtomicBool>,
     pub mcp_token: String,
     pub app_root: PathBuf,
     pub web_dir: PathBuf,
@@ -126,6 +127,7 @@ impl AppState {
             auth_flows: AuthFlowManager::new(),
             server_origin: Arc::new(Mutex::new("http://127.0.0.1:7410".into())),
             latest_update: Arc::new(Mutex::new(None)),
+            updating: Arc::new(AtomicBool::new(false)),
             mcp_token,
             app_root,
             web_dir,
@@ -141,6 +143,20 @@ impl AppState {
 
     pub fn latest_update(&self) -> Option<UpdateCheckResult> {
         self.latest_update.lock().ok().and_then(|g| g.clone())
+    }
+
+    pub fn is_updating(&self) -> bool {
+        self.updating.load(Ordering::SeqCst)
+    }
+
+    pub fn try_begin_update(&self) -> bool {
+        self.updating
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    pub fn finish_update(&self) {
+        self.updating.store(false, Ordering::SeqCst);
     }
 
     pub fn get_thread_todos(&self, thread_id: &str) -> Vec<TodoItem> {
@@ -622,6 +638,7 @@ impl AppState {
             trusted_workspaces: self.store.list_trusted_workspaces()?,
             available_update: self.latest_update().filter(|u| u.update_available),
             quotas: self.cached_quotas(),
+            app_version: Some(env!("CARGO_PKG_VERSION").to_string()),
         })
     }
 
