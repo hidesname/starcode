@@ -175,19 +175,22 @@ pub async fn start_server(opts: ServerOptions) -> anyhow::Result<RunningServer> 
     let web_dir = opts.web_dir.unwrap_or_else(resolve_web_dir);
     let store = Arc::new(StarStore::open(&db_path)?);
 
-    // Seed workspace root as default project on first launch if empty.
+    // Seed workspace root as default project on first launch only when running from a dev git checkout,
+    // never when installed into an application folder like `%LOCALAPPDATA%\Programs\Star Code`.
     if store.list_projects()?.is_empty() {
         let default_dir = resolve_app_root();
-        let name = default_dir
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("Star Code")
-            .to_string();
-        let _ = store.create_project(&CreateProjectRequest {
-            name,
-            path: default_dir.to_string_lossy().to_string(),
-            icon: None,
-        });
+        if default_dir.join(".git").exists() {
+            let name = default_dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Star Code")
+                .to_string();
+            let _ = store.create_project(&CreateProjectRequest {
+                name,
+                path: default_dir.to_string_lossy().to_string(),
+                icon: None,
+            });
+        }
     }
 
     let data_dir = db_path

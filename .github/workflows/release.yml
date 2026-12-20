@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   build-windows:
-    name: Windows x64 Portable Bundle
+    name: Windows x64 Installer & Portable Bundle
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -37,29 +37,28 @@ jobs:
         run: |
           cargo build --release -p star-desktop
 
-      - name: Package Windows bundle & SHA256SUMS
+      - name: Package Windows Installer, Portable Zip & SHA256SUMS
         shell: pwsh
         run: |
-          $stage = "dist/star-code-windows-x64"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "target/release/star-code.exe" "$stage/Star Code.exe"
-          Copy-Item "web" "$stage/web" -Recurse
-          Copy-Item "LICENSE" "$stage/LICENSE"
-          Copy-Item "README.md" "$stage/README.md"
-
-          $zip = "dist/star-code-windows-x64.zip"
-          Compress-Archive -Path "$stage/*" -DestinationPath $zip -Force
-
-          $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  star-code-windows-x64.zip" | Out-File -FilePath "dist/SHA256SUMS.txt" -Encoding ascii -NoNewline
-          Write-Host "Packaged $zip (sha256: $hash)"
+          $version = if ("${{ github.ref_name }}" -match '^v(.+)$') { $Matches[1] } else { "" }
+          & .\scripts\build-release.ps1 -Version $version -SkipBuild
 
       - name: Publish Stable Release (v* tag)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: "Star Code ${{ github.ref_name }}"
           generate_release_notes: true
+          body: |
+            ### Windows (x64) Downloads
+
+            - **Windows Installer (Recommended):** `StarCode-Setup-x64.exe` — per-user install (no admin required), Start Menu & Desktop shortcuts, and 1-click in-app auto-updates.
+            - **Portable Bundle:** `star-code-windows-x64.zip` — extract anywhere and run `Star Code.exe`.
+            - **Checksums:** `SHA256SUMS.txt`
+
+            > Windows 10 (1809+) / Windows 11 64-bit. macOS and Linux builds are planned for a future release.
           files: |
+            dist/StarCode-Setup-x64.exe
             dist/star-code-windows-x64.zip
             dist/SHA256SUMS.txt
 
@@ -81,11 +80,15 @@ jobs:
           prerelease: true
           make_latest: false
           body: |
-            Automated build from the latest commit on `main`.
+            Automated Windows x64 build from the latest commit on `main`.
 
             Commit: `${{ github.sha }}`
 
+            - **Windows Installer:** `StarCode-Setup-x64.exe`
+            - **Portable Bundle:** `star-code-windows-x64.zip`
+
             Install or update directly inside Star Code via **Settings → Maintenance → Update channel → Latest (main)**.
           files: |
+            dist/StarCode-Setup-x64.exe
             dist/star-code-windows-x64.zip
             dist/SHA256SUMS.txt

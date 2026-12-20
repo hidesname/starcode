@@ -4,6 +4,13 @@
 
 Star Code brings **CLI agent harnesses** (Claude Code, OpenAI Codex, OpenCode, Google Antigravity, ACP) and **any custom or local AI API** (OpenAI-compatible endpoints, Anthropic, Google Gemini, OpenRouter, Ollama, LM Studio, vLLM, and 40+ catalog providers) into one calm, native desktop workspace — with built-in Git worktrees, untracked-safe checkpoints, live MCP tool servers, and native SSH server management.
 
+## Download for Windows
+
+> **Windows 10 (1809+) / Windows 11 (x64)** — macOS and Linux support is planned for a future release.
+
+- **[Download Windows Installer (`StarCode-Setup-x64.exe`)](https://github.com/hidesname/starcode/releases/latest)** — recommended; per-user install (no admin required), Start Menu & Desktop shortcuts, and built-in 1-click auto-updates.
+- **[Download Portable Bundle (`star-code-windows-x64.zip`)](https://github.com/hidesname/starcode/releases/latest)** — unzip anywhere and run `Star Code.exe`.
+
 ---
 
 ## What Star Code Is For
@@ -112,8 +119,11 @@ star-code/
 ├── docs/
 │   ├── API.md                 # Complete HTTP REST, WebSocket & /mcp/ssh contract
 │   └── ARCHITECTURE.md        # System design, security boundaries & runtime data flows
+├── installer/
+│   └── starcode.iss           # Inno Setup 6 Windows x64 per-user installer script
 └── scripts/
-    └── sync-desktop.ps1       # Compile star-desktop, replace Star Code.exe & launch
+    ├── sync-desktop.ps1       # Compile star-desktop, replace Star Code.exe & launch
+    └── build-release.ps1      # Build release binary, portable zip, Windows installer & SHA256SUMS
 ```
 
 ---
@@ -141,6 +151,7 @@ This compiles `star-desktop`, updates `Star Code.exe` in the repository root, an
 | `.\starcode.cmd build-app` | Build & update `Star Code.exe` without launching |
 | `.\starcode.cmd watch` | Auto-rebuild & relaunch whenever Rust crates change |
 | `.\starcode.cmd release` | Build optimized release `Star Code.exe` |
+| `.\scripts\build-release.ps1` | Build release `StarCode-Setup-x64.exe`, `star-code-windows-x64.zip` & `SHA256SUMS.txt` |
 | `.\starcode.cmd server` | Run headless HTTP + WebSocket daemon only (`http://127.0.0.1:7410`) |
 | `.\starcode.cmd test --workspace` | Run the full Rust unit & integration test suite |
 
